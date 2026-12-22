@@ -1,0 +1,65 @@
+Melee Overhaul 1.5.1
+====================
+
+1.5.1
+- The Sword of Stalingrad goes on her back in its red scabbard (the
+  game's own, as Iskander Dzhugashvili wears it). While it's in her hands
+  the empty scabbard stays on her back.
+- The arena's gun shop computer (the Vendor Computer where the other
+  weapons are sold) sells the Hook, the Katana and the Sword of
+  Stalingrad too.
+
+Melee Overhaul 1.5.0 - changes since 1.0.10
+===========================================
+
+Vendor Jan
+- Sells the Hook, the Katana and the Sword of Stalingrad. The Hook is no
+  longer put in the basement stash.
+
+New weapon: the Katana
+- A curved, single-edged sword (price 150), sold by Vendor Jan and in
+  the Peripeteia Cheat Menu (Items, Weapons). Model by Colorado Stark
+  (OpenGameArt.org, CC0); the sheath was made for Melee Overhaul.
+- It hangs in a black sheath at her left hip and stays sheathed until
+  you attack or block.
+- Four cuts that chain while you hold attack: a rising draw cut, a
+  diagonal cut and two flat cuts. 50 damage each.
+- Two seconds after the last cut she puts it back: the tip finds the
+  sheath's mouth and the blade slides in along it.
+- Dash cut (right click): a low iai stance, then a dash of about 8 m
+  through enemies, 100 damage to each.
+- Block key: a hanging guard that deflects bullets (ricochets) with a
+  0.25 s perfect parry window, like the sabre.
+- Its own sounds: draw, three cuts, sheathing.
+
+Sword of Stalingrad
+- Spin cut (right click): she turns with the sword held out, about 3 m
+  forward each turn, 50 damage to everyone in reach once per turn. Hold
+  right click to keep spinning.
+- Slashes do 75 damage and are a little faster; the jump attack 150.
+- Both hands on the hilt in every move.
+
+On her body
+- While on her quickslot bar (1-0) but not in her hands, the Sabre and
+  the Hook hang at her left hip, the Sword of Stalingrad on her back.
+
+Melee Editor (End key)
+- Off by default: switch on Debug > MeleeEditor (F9 menu or the
+  settings file).
+- Press End with the Katana, Sabre, Sword of Stalingrad or Hook in her
+  hands to change every pose of its moves with the mouse: hands, elbows,
+  fingers, blade turn and twist, the sheath, move speed. P plays a move
+  slowly, V gives a free camera, Ctrl+S saves.
+
+Other
+- Flexible Finger Bones is built in: her gauntlet fingers close round
+  what she holds (settings under [Fingers]). Remove the separate
+  Flexible Finger Bones mod if you have it.
+- Pressing block with the Katana, Sabre or Sword of Stalingrad plays a
+  block sound (block.wav).
+- Leaning with a sword keeps her hands on it.
+- Hook: an enemy caught by the right forearm no longer flies off.
+- Fixed: equipped swords showed for a split second as the game holds
+  them before going to their own pose.
+
+The full list, version by version, is in MeleeOverhaul-README.txt.

@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>MeleeOverhaul</AssemblyName>
+    <RootNamespace>MeleeOverhaul</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Game install folder (this project lives in <game>\PeripeteiaMods\MeleeOverhaul) -->
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildProjectDirectory)\..\..</GameDir>
+    <BepInExDir>$(GameDir)\BepInEx</BepInExDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(BepInExDir)\core\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+    <!-- All generated game/Unity wrappers (Assembly-CSharp, UnityEngine.*, Il2CppSystem, ...) -->
+    <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- The sounds are built into the DLL (a file of the same name next to the DLL overrides one). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Sounds\ricochet.wav" LogicalName="ricochet.wav" />
+    <EmbeddedResource Include="Sounds\block.wav" LogicalName="block.wav" />
+    <EmbeddedResource Include="Sounds\TwoHandedSwing\*.wav" LogicalName="TwoHandedSwing/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Sounds\Katana\*.wav" LogicalName="Katana/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Our items' models (Hook, Katana) and how they sit on the item, built into the DLL too (Model.CustomModel shows them: no Model Replacer needed) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Models\Hook\model.glb" LogicalName="Hook/model.glb" />
+    <EmbeddedResource Include="Models\Hook\settings.txt" LogicalName="Hook/settings.txt" />
+    <EmbeddedResource Include="Models\Katana\model.glb" LogicalName="Katana/model.glb" />
+    <EmbeddedResource Include="Models\Katana\settings.txt" LogicalName="Katana/settings.txt" />
+    <EmbeddedResource Include="Models\Sheath\model.glb" LogicalName="Sheath/model.glb" />
+  </ItemGroup>
+
+  <!-- After building, copy the plugin straight into BepInEx\plugins -->
+  <Target Name="CopyToPlugins" AfterTargets="Build">
+    <MakeDir Directories="$(BepInExDir)\plugins\MeleeOverhaul" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(BepInExDir)\plugins\MeleeOverhaul" />
+  </Target>
+
+</Project>

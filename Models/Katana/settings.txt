@@ -1,0 +1,6 @@
+# How model.glb sits on the Katana (Melee Overhaul's copy of the Sabre).
+# Katana by Colorado Stark (OpenGameArt.org, CC0 public domain).
+# The model is already placed in the sabre's item space by the converter: 1.0 m long (blade 72 cm,
+# handle 28 cm), its guard where the sabre's guard is, the edge on the same side as the sabre's.
+scale = 1
+offset = 0, 0, 0

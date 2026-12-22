@@ -1,0 +1,783 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace MeleeOverhaul;
+
+/// <summary>
+/// Which attack is hitting the player? The game damages the player through HealthScript.TakeDMG from many places
+/// (bullets, explosions, fire, gas, falls...). Bullets are fired by Shoot.shotData (with their direction) and melee
+/// hits come from meleeWeapon.OnCollisionEnter, so those two set a short-lived context that the damage hook reads.
+/// Everything else never has a context and is never blocked.
+/// </summary>
+internal static class Patches
+{
+    private static Harmony _harmony;
+
+    private static int _shotDepth;
+    private static Vector3 _shotDir;
+    private static bool _shotHandled;
+    private static Shoot _shotGun;    // the enemy gun firing (a perfect parry sends its bullet back)
+    private static float _shotRange;
+
+    private static int _meleeDepth;
+    private static Vector3 _meleeFrom;
+    private static meleeWeapon _meleeWeapon;
+    private static int _hitLogs;
+    private static bool _meleeHandled;
+
+    public static void ResetContexts()
+    {
+        _shotDepth = 0;
+        _meleeDepth = 0;
+    }
+
+    public static void Apply()
+    {
+        _harmony = new Harmony(Plugin.Guid);
+
+        int damage = 0;
+        var damagePrefix = new HarmonyMethod(typeof(Patches), nameof(DamagePrefix));
+        foreach (var m in typeof(HealthScript).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            if ((m.Name == "TakeDMG" || m.Name == "TakeDelayedDMG") && TryPatch(m, damagePrefix)) damage++;
+
+        bool limbs = TryPatch(AccessTools.Method(typeof(PlayerHealth), nameof(PlayerHealth.TakeDMG)),
+            new HarmonyMethod(typeof(Patches), nameof(LimbPrefix)));
+        bool bullets = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
+            new HarmonyMethod(typeof(Patches), nameof(ShotPrefix)), new HarmonyMethod(typeof(Patches), nameof(ShotPostfix)));
+        bool melee = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
+            new HarmonyMethod(typeof(Patches), nameof(MeleePrefix)), new HarmonyMethod(typeof(Patches), nameof(MeleePostfix)));
+        // A blocked hit draws no blood on her (BloodPrefix, DebrisPrefix).
+        int blood = 0;
+        var bloodPrefix = new HarmonyMethod(typeof(Patches), nameof(BloodPrefix));
+        foreach (var m in typeof(HealthScript).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            if (m.Name == "bloodSpurt" && TryPatch(m, bloodPrefix)) blood++;
+        bool debris = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.emitDebris)),
+            new HarmonyMethod(typeof(Patches), nameof(DebrisPrefix)));
+        Plugin.L.LogInfo($"No blood on a blocked hit: bloodSpurt hooks {blood}, debris hook {debris}");
+        // The drawn sabre's strikes don't count the floor (no stone sparks, no early end to the cut).
+        bool floor = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
+            new HarmonyMethod(typeof(Patches), nameof(FloorPrefix)));
+        Plugin.L.LogInfo($"Sabre floor-hit hook: {floor}");
+        // One swing can hurt several enemies (MultiHit).
+        bool multi = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
+            new HarmonyMethod(typeof(Patches), nameof(MultiPrefix)))
+            & TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.BecomeSharp)),
+            new HarmonyMethod(typeof(Patches), nameof(SharpPrefix)), new HarmonyMethod(typeof(Patches), nameof(SharpPostfix)));
+        Plugin.L.LogInfo($"Sabre multi-hit hooks: {multi}");
+        bool pose = TryPatch(AccessTools.Method(typeof(CameraPivot), nameof(CameraPivot.Update)),
+            new HarmonyMethod(typeof(Patches), nameof(PosePrefix)), new HarmonyMethod(typeof(Patches), nameof(CarryPostfix)));
+        bool carryLate = TryPatch(AccessTools.Method(typeof(CameraPivot), nameof(CameraPivot.LateUpdate)),
+            new HarmonyMethod(typeof(Patches), nameof(CarryMeasurePrefix)), new HarmonyMethod(typeof(Patches), nameof(CarryLatePostfix)));
+        Plugin.L.LogInfo($"Low carry hooks: {pose}/{carryLate}");
+        // (1.24.6) A weapon put into her hand (or taken out) after this frame's camera update: look again at once, or
+        // it shows for a frame as the game holds it (the Katana out of its sheath, the sabre and hook raised).
+        bool switched = TryPatch(AccessTools.Method(typeof(WeaponPickup), nameof(WeaponPickup.pickUpWeapon)), null,
+                                 new HarmonyMethod(typeof(Patches), nameof(SwitchedPostfix)))
+                        & TryPatch(AccessTools.Method(typeof(WeaponPickup), nameof(WeaponPickup.unattach)), null,
+                                   new HarmonyMethod(typeof(Patches), nameof(SwitchedPostfix)));
+        Plugin.L.LogInfo($"Weapon switch hooks: {switched}");
+        // The fingers (built-in Flexible Finger Bones): last, after every mod has placed her hands.
+        bool fingers = TryPatch(AccessTools.Method(typeof(CameraPivot), nameof(CameraPivot.LateUpdate)), null,
+            new HarmonyMethod(typeof(Patches), nameof(FingersPostfix)) { priority = Priority.Last });
+        Plugin.L.LogInfo($"Finger hook: {fingers}");
+
+        // One-handed grip: after the game has placed both hands (IKControl.OnAnimatorIK), release the left hand.
+        bool grip = TryPatch(AccessTools.Method(typeof(IKControl), nameof(IKControl.OnAnimatorIK)),
+            null, new HarmonyMethod(typeof(Patches), nameof(OneHandedPostfix)));
+        Plugin.L.LogInfo($"One-handed grip hook: {grip}");
+
+        // Input: dual wield's right click is the pistol's; with the sabre drawn a left click swings at once (no
+        // hold-to-charge) and the right button is hidden from the game (no stab).
+        int binds = 0;
+        if (TryPatch(AccessTools.Method(typeof(Keybind), nameof(Keybind.down)),
+                new HarmonyMethod(typeof(Patches), nameof(DownPrefix)))) binds++;
+        if (TryPatch(AccessTools.Method(typeof(Keybind), nameof(Keybind.justNowDown)),
+                new HarmonyMethod(typeof(Patches), nameof(JustDownPrefix)))) binds++;
+        if (TryPatch(AccessTools.Method(typeof(Keybind), nameof(Keybind.justNowUp)),
+                new HarmonyMethod(typeof(Patches), nameof(JustUpPrefix)))) binds++;
+        Plugin.L.LogInfo($"Input hooks: {binds}/3");
+
+        // Running: the game's attack code sees no sprint while the sabre is drawn (sprinting turns canShoot off, which
+        // cancels a swing halfway and blunts the blade).
+        int run = 0;
+        foreach (var name in new[] { nameof(PlayerShootScript.Update), nameof(PlayerShootScript.FixedUpdate) })
+            if (TryPatch(AccessTools.Method(typeof(PlayerShootScript), name),
+                    new HarmonyMethod(typeof(Patches), nameof(RunPrefix)), new HarmonyMethod(typeof(Patches), nameof(RunPostfix)))) run++;
+        Plugin.L.LogInfo($"Attack while running hooks: {run}/2");
+        bool bayonet = TryPatch(AccessTools.Method(typeof(PlayerShootScript), nameof(PlayerShootScript.Update)),
+            new HarmonyMethod(typeof(Patches), nameof(BayonetPrefix)), new HarmonyMethod(typeof(Patches), nameof(BayonetPostfix)));
+        bayonet &= TryPatch(AccessTools.Method(typeof(PlayerShootScript), nameof(PlayerShootScript.FixedUpdate)),
+            new HarmonyMethod(typeof(Patches), nameof(BayonetFixedPrefix)), new HarmonyMethod(typeof(Patches), nameof(BayonetFixedPostfix)));
+        Plugin.L.LogInfo($"Bayonet controls hooks: {bayonet}");
+        bool recover = TryPatch(AccessTools.Method(typeof(PlayerShootScript), nameof(PlayerShootScript.FixedUpdate)), null,
+            new HarmonyMethod(typeof(Patches), nameof(RecoverPostfix)));
+        Plugin.L.LogInfo($"Attack speed hook: {recover}");
+        bool circle = TryPatch(AccessTools.Method(typeof(PlayerShootScript), nameof(PlayerShootScript.Update)), null,
+            new HarmonyMethod(typeof(Patches), nameof(ChargeCirclePostfix)));
+        Plugin.L.LogInfo($"Hook charge circle hook: {circle}");
+        bool view = TryPatch(AccessTools.Method(typeof(PlayerShootScript), nameof(PlayerShootScript.Update)), null,
+            new HarmonyMethod(typeof(Patches), nameof(LeftKickPostfix)));
+        Plugin.L.LogInfo($"Dual wield view kick hook: {view}");
+
+        // The combo's body pose is taken back out before the game's movement update too (it turns her upper body).
+        bool move = TryPatch(AccessTools.Method(typeof(PlayerMovement), nameof(PlayerMovement.Update)),
+            new HarmonyMethod(typeof(Patches), nameof(MovementPrefix)), new HarmonyMethod(typeof(Patches), nameof(MovementPostfix)));
+        Plugin.L.LogInfo($"Body pose restore hook: {move}");
+
+        var suspend = new HarmonyMethod(typeof(Patches), nameof(BeforeSaveOrLoad));
+        int save = 0;
+        if (TryPatch(AccessTools.Method(typeof(SaveHandler), nameof(SaveHandler.SaveProcedure)), suspend)) save++;
+        if (TryPatch(AccessTools.Method(typeof(SaveHandler), nameof(SaveHandler.LoadProcedure)), suspend)) save++;
+
+        Plugin.L.LogInfo($"Hooks: damage={damage} limbs={limbs} bullets={bullets} melee={melee} pose={pose} save/load={save}");
+
+        // Our items (Items: the Hook, the Katana): items in a save are made again from the save handlers' prefab lookups.
+        bool lookup = TryPatch(AccessTools.Method(typeof(AbstractSaveHandler), nameof(AbstractSaveHandler.GeneratePrefabLookup)), null,
+            new HarmonyMethod(typeof(Patches), nameof(PrefabLookupPostfix)));
+        Plugin.L.LogInfo($"Item save hook: {lookup}");
+        // Our items' models, shown by Melee Overhaul itself (Model.CustomModel), before the game gathers the item's renderers.
+        bool model = TryPatch(AccessTools.Method(typeof(ItemInfo), nameof(ItemInfo.onStart)),
+            new HarmonyMethod(typeof(Patches), nameof(ItemModelPrefix)));
+        Plugin.L.LogInfo($"Item model hook: {model}");
+        // (1.5.0) Vendor Jan sells the Hook, the Katana and the Sword of Stalingrad (VendorStock; was the basement stash).
+        bool vendor = TryPatch(AccessTools.Method(typeof(shop), nameof(shop.onStart)),
+            new HarmonyMethod(typeof(Patches), nameof(VendorPrefix)));
+        bool vendorShow = TryPatch(AccessTools.Method(typeof(container), nameof(container.BeginLoot)),
+            new HarmonyMethod(typeof(Patches), nameof(VendorShowPrefix)));
+        Plugin.L.LogInfo($"Vendor hook: {vendor}, {vendorShow}");
+    }
+
+    private static void ItemModelPrefix(ItemInfo __instance)
+    {
+        try
+        {
+            if (Util.Alive(__instance) && !__instance.started) Items.BeforeStart(__instance);
+        }
+        catch (Exception e) { Util.Warn("hook-model", e); }
+    }
+
+    private static void VendorShowPrefix(container __instance)
+    {
+        try { VendorStock.BeforeLoot(__instance); }
+        catch (Exception e) { Util.Warn("vendor", e); }
+    }
+
+    private static void VendorPrefix(shop __instance)
+    {
+        try { VendorStock.BeforeStart(__instance); }
+        catch (Exception e) { Util.Warn("vendor", e); }
+    }
+
+    private static void PrefabLookupPostfix(AbstractSaveHandler __instance)
+    {
+        try { Items.Register(__instance); }
+        catch (Exception e) { Util.Warn("hook-item-saves", e); }
+    }
+
+    private static bool TryPatch(MethodBase method, HarmonyMethod prefix, HarmonyMethod postfix = null)
+    {
+        if (method == null) return false;
+        try
+        {
+            _harmony.Patch(method, prefix, postfix);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.L.LogWarning($"Could not hook {method.DeclaringType?.Name}.{method.Name}: {e.Message}");
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ attack contexts
+
+    private static void ShotPrefix(Shoot __instance, ref Ray direction, bool shotbyPlayer, float rangeLeft)
+    {
+        if (shotbyPlayer) return; // your own shots keep the gun's own accuracy
+        if (_shotDepth++ == 0)
+        {
+            _shotHandled = false;
+            _shotGun = __instance;
+            _shotRange = rangeLeft;
+        }
+        _shotDir = direction.direction;
+    }
+
+    private static void ShotPostfix(bool shotbyPlayer)
+    {
+        if (!shotbyPlayer && _shotDepth > 0) _shotDepth--;
+    }
+
+    private static void MeleePrefix(meleeWeapon __instance)
+    {
+        try
+        {
+            if (_meleeDepth++ == 0) _meleeHandled = false;
+            _meleeFrom = __instance.transform.position;
+            _meleeWeapon = __instance;
+        }
+        catch { }
+    }
+
+    private static bool FloorPrefix(meleeWeapon __instance, Collision collision)
+    {
+        try { return !Combo.IgnoreHit(__instance, collision); }
+        catch { return true; }
+    }
+
+    private static void MeleePostfix(meleeWeapon __instance)
+    {
+        if (_meleeDepth > 0) _meleeDepth--;
+        try { MultiHit.After(__instance); }
+        catch (Exception e) { Util.Warn("multi-hit", e); }
+    }
+
+    private static bool MultiPrefix(meleeWeapon __instance, Collision collision)
+    {
+        try
+        {
+            // The hit's damage is DamageValue x damageMultiplier (the game sets the multiplier from the swing's
+            // strength, 1.5 for a click): for the drawn sabre it's set so a hit does [Combo] Damage; a two-handed
+            // sword does [Combo] TwoHandedDamage, or JumpAttackDamage with the jump attack.
+            var sabre = Block.DrawnSabre();
+            // The combo's cuts never stab: a throwable blade (the Bayonet knife) that hits while flagged as stabbing
+            // impales the enemy, the game parents it to them and it leaves her hand. Only the game's own stab may.
+            if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && !Combo.GameStab)
+                __instance.isStabbing = false;
+            if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && __instance.DamageValue > 0)
+            {
+                if (Block.IsKnife(sabre))
+                {
+                    // A knife keeps its own damage (the game's click: x1.5). The stab hits harder, and from behind it
+                    // takes the knife's backstab bonus. The game gives that only to stabs flagged as stabbing (which
+                    // would impale a throwable knife, see above) or to swings of weapons that allow it
+                    // (swingBackCritical), when the target faces within 60 degrees of her own facing; the same here.
+                    if (Combo.KnifeHeavyHit)
+                    {
+                        // x2 for a tap, up to x4 when held the full charge time.
+                        float mult = Plugin.KnifeHeavyMultiplier.Value * (1f + Attack.StabCharge);
+                        if (!__instance.swingBackCritical && FromBehind(collision)) mult *= Math.Max(1f, __instance.backstabMultiplier);
+                        __instance.damageMultiplier = mult;
+                    }
+                }
+                else
+                {
+                    // The Hook hits harder than the sabre (HookHitDamage, the user's wish 2026-11-29).
+                    // The Katana: its draw cut hits hardest (KatanaDrawDamage), its other cuts KatanaHitDamage.
+                    float damage = Block.IsHook(sabre) ? Plugin.HookHitDamage.Value
+                                 : Block.IsKatana(sabre) ? (Combo.DrawCutHit ? Plugin.KatanaDrawDamage.Value : Plugin.KatanaHitDamage.Value)
+                                 : !Block.IsSlashOnly(sabre) ? Plugin.HitDamage.Value
+                                 : Combo.JumpAttackHit ? Plugin.JumpAttackDamage.Value : Plugin.TwoHandedDamage.Value;
+                    __instance.damageMultiplier = damage / __instance.DamageValue;
+                }
+            }
+            return MultiHit.Before(__instance, collision);
+        }
+        catch { return true; }
+    }
+
+    /// <summary>The strike starts: a two-handed sword gets one of its swing sounds before the game plays it.</summary>
+    private static void SharpPrefix(meleeWeapon __instance)
+    {
+        try
+        {
+            var drawn = Block.DrawnSabre();
+            if (Plugin.Enabled.Value && drawn is not null && drawn.Pointer == __instance.Pointer && !Combo.GameStab)
+                __instance.isStabbing = false; // a cut, not a stab (see MultiPrefix)
+        }
+        catch { }
+        try { SwingSounds.BeforeStrike(__instance); }
+        catch (Exception e) { Util.Warn("swing-sound", e); }
+    }
+
+    /// <summary>The one hit faces within 60 degrees of her own facing: she's behind them (the game's backstab test).</summary>
+    private static bool FromBehind(Collision collision)
+    {
+        try
+        {
+            var col = collision?.collider;
+            if (!Util.Alive(col) || !Util.Alive(Refs.Movement)) return false;
+            var ec = col.GetComponentInParent<EnemyController>();
+            Transform target = Util.Alive(ec) ? ec.transform : null;
+            if (target is null)
+            {
+                var hp = col.GetComponentInParent<HealthScript>();
+                if (!Util.Alive(hp)) return false;
+                target = hp.transform;
+            }
+            float d = Mathf.DeltaAngle(target.eulerAngles.y, Refs.Movement.transform.eulerAngles.y);
+            return Math.Abs(d) < 60f;
+        }
+        catch { return false; }
+    }
+
+    private static void SharpPostfix(meleeWeapon __instance)
+    {
+        try { MultiHit.SwingStarts(__instance); }
+        catch { }
+    }
+
+    // ------------------------------------------------------------------ damage
+
+    private static bool IsPlayer(HealthScript hs)
+    {
+        if (hs.isPlayer) return true;
+        var p = Refs.Health;
+        return p is not null && p.Pointer == hs.Pointer;
+    }
+
+    /// <summary>True if the current attack on the player is blocked.</summary>
+    private static bool Blocked(Vector3 playerPos)
+    {
+        if (!Block.Blocking) return false;
+        if (_shotDepth > 0) return Block.TryDeflect(_shotDir, false, ref _shotHandled, _shotGun, _shotRange);
+        if (_meleeDepth > 0) return Block.TryDeflect(playerPos - _meleeFrom, true, ref _meleeHandled);
+        return false;
+    }
+
+    private static bool DamagePrefix(HealthScript __instance, object[] __args)
+    {
+        long t = Prof.Start();
+        try
+        {
+            if (_meleeDepth > 0 && _hitLogs < 40 && !IsPlayer(__instance)) LogSabreHit(__instance, __args);
+            if (IsPlayer(__instance) && Blocked(__instance.transform.position)) return false; // skip the damage
+        }
+        catch (Exception e) { Util.Warn("damage", e); }
+        finally { Prof.Stop(Prof.Hits, t); }
+        return true;
+    }
+
+    /// <summary>A hit of the drawn sabre on someone else: its damage and their health, to the log (40 lines at most).</summary>
+    private static void LogSabreHit(HealthScript hp, object[] args)
+    {
+        var sabre = Block.DrawnSabre();
+        if (sabre is null || !Util.Alive(_meleeWeapon) || sabre.Pointer != _meleeWeapon.Pointer) return;
+        string amount = "?";
+        if (args is not null)
+            foreach (var a in args)
+                if (a is int or float) { amount = a.ToString(); break; }
+        _hitLogs++;
+        string who;
+        try { who = hp.transform.root.name; } catch { who = "?"; }
+        Plugin.L.LogInfo($"Sabre hit: '{who}' takes {amount} (sabre damage {sabre.DamageValue} x {sabre.damageMultiplier:F2}, " +
+                         $"backstab x{sabre.backstabMultiplier:F1}); health {hp.HP}/{hp.maxHP} before the hit.");
+    }
+
+    private static bool LimbPrefix(PlayerHealth __instance, ref int __result)
+    {
+        try
+        {
+            if (Blocked(__instance.transform.position))
+            {
+                __result = 0;
+                return false;
+            }
+        }
+        catch (Exception e) { Util.Warn("limbs", e); }
+        return true;
+    }
+
+    /// <summary>
+    /// A blocked hit draws no blood on her: the bullet or blade met the sabre, not her (the user's wish, 2026-11-29).
+    /// The game spurts blood (and plays a flesh sound) where a hit meets a body through HealthScript.bloodSpurt, apart
+    /// from the damage: Shoot.shotData calls bloodSpurt(RaycastHit) after the damage, HitBox.dodmg calls it inside,
+    /// meleeWeapon.OnCollisionEnter calls bloodSpurt(Vector3, Quaternion) before it. Only the damage was cancelled
+    /// (DamagePrefix, LimbPrefix), so her blood still came. When it comes first, this is where the block is decided
+    /// (Blocked: the clang, sparks and ricochet then start here, still once per hit).
+    /// </summary>
+    private static bool BloodPrefix(HealthScript __instance)
+    {
+        try
+        {
+            if (Util.Alive(__instance) && IsPlayer(__instance) && Blocked(__instance.transform.position)) return false;
+        }
+        catch (Exception e) { Util.Warn("blood", e); }
+        return true;
+    }
+
+    /// <summary>
+    /// A blocked bullet leaves none of the hit surface's debris, sound or bullet hole on her either (Shoot.emitDebris,
+    /// in the same shot). _shotHandled is only set when this enemy shot hit her and was blocked.
+    /// </summary>
+    private static bool DebrisPrefix() => !(_shotDepth > 0 && _shotHandled);
+
+    // ------------------------------------------------------------------ one-handed grip
+
+    private static float _calm;      // 0 = the game's armed pose, 1 = relaxed arms (armed animation layer faded out)
+    private static int _calmFrame = -1;
+
+    /// <summary>How far the armed animation layer is faded out (0..1).</summary>
+    public static float Relaxed => _calm;
+
+    /// <summary>
+    /// One-handed sabre with a relaxed left arm. In IKControl.OnAnimatorIK the game
+    ///  - ramps IKControl.layerWt to 1 while a weapon is held and calls Animator.SetLayerWeight(1, layerWt):
+    ///    animator layer 1 is the "holding a weapon" upper-body pose (layer 0 = relaxed, unarmed);
+    ///  - pulls the left hand onto the weapon with IK unless IKControl.oneHanded is set (pistols). That branch reads
+    ///    the weapon's reload animation without a null check, so we don't flip the flag.
+    /// After the game has done both, we fade layer 1 out and release the left hand. The body then uses the
+    /// relaxed unarmed pose, while the game's IK keeps the right hand on the sabre grip.
+    /// </summary>
+    private static void OneHandedPostfix(IKControl __instance)
+    {
+        long t = Prof.Start();
+        try
+        {
+            if (!__instance.isPlayer) return;
+            Carry.PlayerIK = __instance;
+            var anim = __instance.animator;
+            if (!Util.Alive(anim)) return;
+
+            // The game's own hold on the grip this frame (the carry only measures the grip when it's full).
+            Carry.GameRightIK = Math.Min(anim.GetIKPositionWeight(AvatarIKGoal.RightHand), anim.GetIKRotationWeight(AvatarIKGoal.RightHand));
+            Carry.GameLeftIK = Math.Min(anim.GetIKPositionWeight(AvatarIKGoal.LeftHand), anim.GetIKRotationWeight(AvatarIKGoal.LeftHand));
+            float carry = Carry.Amount;
+
+            // Advance the blend once per frame (the IK callback can run more than once per frame).
+            if (Time.frameCount != _calmFrame)
+            {
+                _calmFrame = Time.frameCount;
+                var drawn = Block.DrawnSabre();
+                bool relax = Plugin.Enabled.Value && (Plugin.OneHanded.Value || carry > 0f) && drawn != null
+                             && !Block.IsSlashOnly(drawn) // a two-handed sword keeps the game's two-handed hold
+                             // The Katana is held in both hands once drawn; in its sheath (and for the draw cut and
+                             // putting it away) her hands are off the hilt (Iai).
+                             && (!Block.IsKatana(drawn) || carry > 0f || Iai.OneHanded);
+                _calm = Mathf.MoveTowards(_calm, relax ? 1f : 0f, Time.deltaTime / 0.15f);
+                // Carried low from the moment it's equipped: relax the arms at once too, or the "holding a
+                // weapon" animation would lift the (IK-free) sword arm for a moment.
+                if (carry >= 1f) _calm = 1f;
+            }
+
+            // Dual wield: the left hand holds the pistol, aimed at the crosshair (our own goal for that hand,
+            // whatever the game set for it).
+            if (Dual.Active) Dual.ApplyIK(__instance, anim);
+
+            // The Sabre in its guard: as the Sabre editor has it in her hand (1.33.0).
+            Block.GuardGrip(__instance, anim);
+            Block.StalGrip(anim); // (1.40.0: her hands on the Stalingrad's hilt in its stance)
+
+            if (_calm <= 0f && carry <= 0f) return;
+
+            if (_calm > 0f) anim.SetLayerWeight(1, Mathf.Clamp01(__instance.layerWt) * (1f - _calm));
+
+            // Left hand off the sabre: one-handed grip, and always while the sabre hangs low at the right side.
+            // Dual wield: the left hand holds the pistol instead (set above).
+            float left = Dual.Active ? 0f : Math.Max(Plugin.OneHanded.Value ? _calm : 0f, carry);
+            if (left > 0f) ScaleIK(anim, AvatarIKGoal.LeftHand, 1f - left);
+
+            // Low carry: the right arm plays the relaxed animation; Carry puts the sabre into that hand afterwards.
+            if (carry > 0f) ScaleIK(anim, AvatarIKGoal.RightHand, 1f - carry);
+        }
+        catch (Exception e) { Util.Warn("grip", e); }
+        finally { Prof.Stop(Prof.IK, t); }
+    }
+
+    private static void ScaleIK(Animator anim, AvatarIKGoal goal, float keep)
+    {
+        anim.SetIKPositionWeight(goal, anim.GetIKPositionWeight(goal) * keep);
+        anim.SetIKRotationWeight(goal, anim.GetIKRotationWeight(goal) * keep);
+    }
+
+    // ------------------------------------------------------------------ pose and saves
+
+    private static void PosePrefix(CameraPivot __instance)
+    {
+        long t = Prof.Start();
+        try { Block.RestoreTwist(); }
+        catch (Exception e) { Util.Warn("twist-restore", e); }
+        try { Swing.Restore(); }
+        catch (Exception e) { Util.Warn("swing-restore", e); }
+        try { Dual.RestoreSlot(); }
+        catch (Exception e) { Util.Warn("dual-restore", e); }
+        try { Carry.BeforeCameraUpdate(); }
+        catch (Exception e) { Util.Warn("carry-restore", e); }
+        try { Block.ApplyPose(__instance); }
+        catch (Exception e) { Util.Warn("pose", e); }
+        Prof.Stop(Prof.Pose, t);
+    }
+
+    private static int _camUpdateFrame = -1; // the frame CarryPostfix last ran (the camera's update is done)
+    private static int _camLateFrame = -1;   // the frame CarryLatePostfix last ran (the carry has placed the sabre)
+    private static int _switchLogs;
+
+    /// <summary>
+    /// WeaponPickup.pickUpWeapon / unattach postfix (1.24.6): her hands changed. The game does this in
+    /// WeaponPickup.Update, which can run after this frame's camera update: then the carry (and the Katana's sheath, the
+    /// IK) still had "nothing in her hand" for this frame, and the new weapon showed for a frame as the game holds it.
+    /// So look again now, before the animation, the IK and LateUpdate.
+    /// </summary>
+    private static void SwitchedPostfix()
+    {
+        try
+        {
+            Block.ForgetDrawn();
+            // (Only between the camera's update and its LateUpdate: after that the slot holds the carry's pose, not
+            // the game's, and the next frame starts afresh anyway.)
+            if (Time.frameCount != _camUpdateFrame || Time.frameCount == _camLateFrame || !Refs.InLevel || !Util.Alive(Refs.Cam)) return;
+            Carry.AfterCameraUpdate(Refs.Cam);
+            if (_switchLogs < 3)
+            {
+                _switchLogs++;
+                var held = Block.DrawnSabre();
+                Plugin.L.LogInfo($"Weapon switched after the camera's update (frame {Time.frameCount}): looked again at once " +
+                                 $"({(held is null ? "no sabre-like weapon" : Block.WeaponName(held))} in her hand, carry {Carry.Amount:F2}).");
+            }
+        }
+        catch (Exception e) { Util.Warn("switch", e); }
+    }
+
+    private static void CarryPostfix(CameraPivot __instance)
+    {
+        _camUpdateFrame = Time.frameCount;
+        long t = Prof.Start();
+        try { Swing.AfterCameraUpdate(__instance); }
+        catch (Exception e) { Util.Warn("swing", e); }
+        try { Carry.AfterCameraUpdate(__instance); }
+        catch (Exception e) { Util.Warn("carry", e); }
+        Prof.Stop(Prof.UpdatePost, t);
+    }
+
+    private static void CarryMeasurePrefix(CameraPivot __instance)
+    {
+        long t = Prof.Start();
+        try { Carry.BeforeCameraLateUpdate(__instance); }
+        catch (Exception e) { Util.Warn("carry-measure", e); }
+        try { Swing.MeasureLeftBeforeLate(__instance); }
+        catch (Exception e) { Util.Warn("two-handed-measure", e); }
+        Prof.Stop(Prof.LatePre, t);
+    }
+
+    private static void FingersPostfix(CameraPivot __instance)
+    {
+        try { Fingers.Tick(__instance); }
+        catch (Exception e) { Util.Warn("fingers", e); }
+    }
+
+    private static void CarryLatePostfix(CameraPivot __instance)
+    {
+        _camLateFrame = Time.frameCount;
+        long t = Prof.Start();
+        // (1.42.2) A lean's turn of the sword's holder onto the weapon slot first, so her hands follow the sword.
+        try { Swing.FoldHolder(__instance); }
+        catch (Exception e) { Util.Warn("lean-fold", e); }
+        try { Swing.AfterCameraLateUpdate(__instance); }
+        catch (Exception e) { Util.Warn("swing-late", e); }
+        Swing.ReportFold();
+        Prof.Stop(Prof.Swing, t);
+        t = Prof.Start();
+        try { Carry.AfterCameraLateUpdate(__instance); }
+        catch (Exception e) { Util.Warn("carry-late", e); }
+        try { Swing.IdleHands(__instance); }
+        catch (Exception e) { Util.Warn("katana-idle-hands", e); }
+        try { KnifeGuard.Late(__instance); }
+        catch (Exception e) { Util.Warn("knife-guard", e); }
+        Prof.Stop(Prof.Carry, t);
+        t = Prof.Start();
+        try { Dual.Late(__instance); }
+        catch (Exception e) { Util.Warn("dual-late", e); }
+        Prof.Stop(Prof.Dual, t);
+        t = Prof.Start();
+        try { Trail.Late(__instance); }
+        catch (Exception e) { Util.Warn("trail", e); }
+        Reach.Late();
+        Prof.Stop(Prof.Trail, t);
+        try { Iai.Late(); }
+        catch (Exception e) { Util.Warn("katana-draw", e); }
+        try { Sheath.Late(__instance); }
+        catch (Exception e) { Util.Warn("sheath", e); }
+        try { Hip.Late(__instance); }
+        catch (Exception e) { Util.Warn("hip", e); }
+    }
+
+    private static bool DownPrefix(Keybind __instance, ref bool __result) => BindPrefix(__instance, Attack.Kind.Down, ref __result);
+    private static bool JustDownPrefix(Keybind __instance, ref bool __result) => BindPrefix(__instance, Attack.Kind.JustDown, ref __result);
+    private static bool JustUpPrefix(Keybind __instance, ref bool __result) => BindPrefix(__instance, Attack.Kind.JustUp, ref __result);
+
+    private static void BayonetPrefix(PlayerShootScript __instance)
+    {
+        try { Bayonet.BeforeUpdate(__instance); }
+        catch (Exception e) { Util.Warn("bayonet", e); }
+    }
+
+    private static void BayonetPostfix()
+    {
+        try { Bayonet.AfterUpdate(); }
+        catch (Exception e) { Util.Warn("bayonet", e); }
+    }
+
+    /// <summary>PlayerShootScript.Update postfix: the left gun's recoil kicks the view too (Dual.KickView).</summary>
+    private static void LeftKickPostfix(PlayerShootScript __instance)
+    {
+        try { Dual.KickView(__instance); }
+        catch (Exception e) { Util.Warn("left-kick", e); }
+    }
+
+    private static bool _chargeCircle;
+
+    /// <summary>
+    /// PlayerShootScript.Update postfix: while she whirls the Hook, the game's reload circle in the middle of the screen
+    /// shows the charge (the user's idea, 2026-12-01). The game fills that circle here for a reload and for a throw's
+    /// strength (PlayerShootScript.Reload), and CrosshairFade shows it while it's between 0.05 and 1 and fades it out
+    /// otherwise, so it's kept just under 1 when fully charged (a full ring that stays) and set to 0 when she lets go.
+    /// </summary>
+    private static void ChargeCirclePostfix(PlayerShootScript __instance)
+    {
+        try
+        {
+            float c = HookCord.SpinCharge;
+            if (c < 0f || !Plugin.HookChargeCircle.Value)
+            {
+                if (!_chargeCircle) return;
+                _chargeCircle = false;
+                if (Util.Alive(__instance.Reload)) __instance.Reload.fillAmount = 0f;
+                return;
+            }
+            var img = __instance.Reload;
+            if (!Util.Alive(img)) return;
+            img.fillAmount = Mathf.Clamp(c, 0.05f, 0.999f);
+            _chargeCircle = true;
+        }
+        catch (Exception e) { Util.Warn("charge-circle", e); }
+    }
+
+    private static void BayonetFixedPrefix(PlayerShootScript __instance)
+    {
+        try { Bayonet.BeforeFixedUpdate(__instance); }
+        catch (Exception e) { Util.Warn("bayonet", e); }
+    }
+
+    private static void BayonetFixedPostfix() => Bayonet.AfterFixedUpdate();
+
+    private static bool BindPrefix(Keybind bind, Attack.Kind kind, ref bool result)
+    {
+        if (Bayonet.Reading) return true; // the real key state
+        long t = Prof.Start();
+        try
+        {
+            if (Bayonet.Override(bind, kind, out bool b))
+            {
+                result = b;
+                return false;
+            }
+            if (Dual.HideBind(bind))
+            {
+                result = false;
+                return false;
+            }
+            if (!Attack.Override(bind, kind, out bool r)) return true;
+            result = r;
+            return false;
+        }
+        catch { return true; }
+        finally { Prof.Stop(Prof.Bind, t); }
+    }
+
+    private static float _sprint;
+    private static CameraPivot _sprintCam;
+
+    private static void RunPrefix(PlayerShootScript __instance)
+    {
+        _sprintCam = null;
+        try
+        {
+            if (!Plugin.Enabled.Value || !Plugin.AttackWhileRunning.Value) return;
+            var s = Refs.Shooter;
+            if (!Util.Alive(s) || s.Pointer != __instance.Pointer || Block.DrawnSabre() is null) return;
+            var cp = __instance.cameraScript;
+            if (!Util.Alive(cp)) return;
+            _sprint = cp.sprintLower;
+            if (_sprint <= 0f) return;
+            _sprintCam = cp;
+            cp.sprintLower = 0f;
+        }
+        catch { _sprintCam = null; }
+    }
+
+    private static void RunPostfix()
+    {
+        try
+        {
+            if (_sprintCam is not null && Util.Alive(_sprintCam)) _sprintCam.sprintLower = _sprint;
+        }
+        catch { }
+        _sprintCam = null;
+    }
+
+    private static void RecoverPostfix(PlayerShootScript __instance)
+    {
+        try
+        {
+            var s = Refs.Shooter;
+            if (Util.Alive(s) && s.Pointer == __instance.Pointer) Combo.AfterShooterFixedUpdate(__instance);
+        }
+        catch (Exception e) { Util.Warn("attack-speed", e); }
+    }
+
+    /// <summary>The jump attack drives her down after the game's own move.</summary>
+    private static void MovementPostfix(PlayerMovement __instance)
+    {
+        try { RestoreSpeed(__instance); }
+        catch (Exception e) { Util.Warn("move-speed", e); }
+        try { Plunge.AfterMove(__instance); }
+        catch (Exception e) { Util.Warn("jump-attack", e); }
+        try { HookZip.AfterMove(__instance); } // the hook's cord pulling her, after the game's own move
+        catch (Exception e) { Util.Warn("hook-zip", e); }
+        try { Special.AfterMove(__instance); } // a right-click special's dash or spin carrying her
+        catch (Exception e) { Util.Warn("special", e); }
+    }
+
+    private static void MovementPrefix(PlayerMovement __instance)
+    {
+        long t = Prof.Start();
+        try { Swing.Restore(); }
+        catch (Exception e) { Util.Warn("swing-restore", e); }
+        try { SlowDown(__instance); }
+        catch (Exception e) { Util.Warn("move-speed", e); }
+        try { HookZip.BeforeMove(__instance); } // the hook's cord carrying her: the game's own fall held at zero
+        catch (Exception e) { Util.Warn("hook-zip", e); }
+        Prof.Stop(Prof.Move, t);
+    }
+
+    // ------------------------------------------------------------------ two-handed swords: heavier on her feet
+
+    private static PlayerMovement _slowed;
+    private static float _speedWas, _speedSet;
+
+    /// <summary>
+    /// With a two-handed sword in her hands she moves at [General] TwoHandedMoveSpeed. The game moves her from
+    /// PlayerMovement.characterSpeed (its sprint and crouch speeds are worked out from it in the same update), so it
+    /// is scaled just for the game's movement update and put back right after: nothing else ever sees it changed.
+    /// </summary>
+    private static void SlowDown(PlayerMovement pm)
+    {
+        if (!Refs.InLevel || Refs.Movement.Pointer != pm.Pointer || pm.onMainMenu) return;
+        float k = Math.Clamp(Plugin.TwoHandedMoveSpeed.Value, 0.3f, 1f);
+        if (!Plugin.Enabled.Value || k >= 0.999f || !Block.TwoHandedDrawn || Refs.Health.dead) return;
+        _slowed = pm;
+        _speedWas = pm.characterSpeed;
+        _speedSet = _speedWas * k;
+        pm.characterSpeed = _speedSet;
+    }
+
+    private static void RestoreSpeed(PlayerMovement pm)
+    {
+        if (_slowed is null) return;
+        if (Util.Alive(_slowed) && _slowed.Pointer == pm.Pointer)
+        {
+            // If the game changed it meanwhile, keep its change (unscaled).
+            float now = pm.characterSpeed;
+            pm.characterSpeed = Math.Abs(now - _speedSet) < 1e-5f ? _speedWas : now / Math.Clamp(_speedSet / Math.Max(1e-5f, _speedWas), 0.3f, 1f);
+        }
+        _slowed = null;
+    }
+
+    private static void BeforeSaveOrLoad()
+    {
+        try { Block.Suspend(); }
+        catch (Exception e) { Util.Warn("save-hook", e); }
+    }
+}
