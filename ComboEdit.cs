@@ -30,7 +30,10 @@ internal static partial class Combo
                        StalBack = 25,               // (1.35.0: where the Sword of Stalingrad hangs on her back, Hip)
                        StalHold = 26,               // (1.40.0: how she holds it, not attacking: Block.StalHold*, her hands on it)
                        HookCharge = 27, HookThrow = 28, // (1.41.2: the hook's cord: its charge (whirling) and the throw)
-                       KatanaGuardMove = 29;            // (1.43.0: the Katana's guard: KatanaGuardKeyNow, KatanaGuardCurl)
+                       KatanaGuardMove = 29,            // (1.43.0: the Katana's guard: KatanaGuardKeyNow, KatanaGuardCurl)
+                       SabreStab = 30,                  // (1.5.8: the Sabre's stab: ComboStab's own poses, StabPoses)
+                       SabreParry2 = 31,                // (1.5.8: the Sabre's follow-up parry, the swing back: Parry2Keys)
+                       KatanaParry = 32, KatanaParry2 = 33; // (1.5.8: the Katana's parry swings: KatanaParryKeys, KatanaParry2Keys, KatanaParryCurl)
     internal static readonly string[] EditAttackNames = { "1 Rising", "2 Diag.", "3 L>R", "4 R>L", "Sheathing", "Dash cut" };
     private static readonly string[] CutKeyNames = { "Wind-up", "Start", "Middle", "End" };
     internal static readonly string[][] EditKeyNames =
@@ -41,7 +44,7 @@ internal static partial class Combo
     };
 
     internal static int EditKeyCount(int a) => a >= SabreSlash1
-        ? a switch { SabreGuard or SabreCarry or StalGuard or HookRest or SabreHip or HookHip or StalBack or HookCharge or HookThrow or KatanaGuardMove => 1, StalSpin or StalHold => 2, _ => 4 }
+        ? a switch { SabreGuard or SabreCarry or StalGuard or HookRest or SabreHip or HookHip or StalBack or HookCharge or HookThrow or KatanaGuardMove => 1, StalSpin or StalHold or SabreStab => 2, SabreParry2 or KatanaParry2 => 5, _ => 4 }
         : EditKeyNames[Math.Clamp(a, 0, EditMoves - 1)].Length;
 
     // ------------------------------------------------------------------ the fingers of each pose (1.13.0)
@@ -64,6 +67,59 @@ internal static partial class Combo
     /// </summary>
     internal static readonly Vector3[][][] PoseCurl = MakePoseCurl(), PoseCurlDefaults = MakePoseCurl();
 
+    /// <summary>(1.5.8) One of the Katana's parry swings.</summary>
+    internal static bool KatanaParryMove(int a) => a is KatanaParry or KatanaParry2;
+
+    /// <summary>A move of the Katana's posed by the editor beyond its first ones (EditMoves): its guard (1.43.0) and parries.</summary>
+    internal static bool KatanaPosed(int a) => a == KatanaGuardMove || KatanaParryMove(a);
+
+    /// <summary>
+    /// (1.5.8) The Katana's parry swings' own lines, per swing and pose, as an attack pose's (PoseCurl's; in one hand, so 5 and
+    /// 6 are her left hand on the sheath; 12 unused). Both are the user's.
+    /// </summary>
+    internal static readonly Vector3[][][] KatanaParryCurl = MakeParryCurl(), KatanaParryCurlDefaults = MakeParryCurl();
+
+    private static Vector3[][][] MakeParryCurl()
+    {
+        var all = new Vector3[2][][];
+        for (int s = 0; s < 2; s++)
+        {
+            all[s] = new Vector3[EditKeyCount(KatanaParry + s)][];
+            for (int k = 0; k < all[s].Length; k++) all[s][k] = new Vector3[13];
+        }
+        // Parry 1, the user's (2026-12-26): her left hand further along the sheath (5) and the blade's twist (11).
+        var p = all[0];
+        p[0][5] = new Vector3(-0.0004f, 0.0142f, -0.0154f);
+        p[0][11] = new Vector3(154.5f, 0f, 0f);
+        p[1][5] = new Vector3(0.0014f, 0.009f, -0.0161f);
+        p[1][11] = new Vector3(168.75f, 0f, 0f);
+        p[2][5] = new Vector3(0.0001f, 0.0081f, -0.0183f);
+        p[3][5] = new Vector3(0.0003f, 0.0083f, -0.0155f);
+        p[3][11] = new Vector3(76.75f, 0f, 0f);
+        // Parry 2, the user's too (2026-12-26): her left hand on the sheath, her elbow (7) as the swing ends, the twists.
+        p = all[1];
+        p[0][5] = new Vector3(0.0011f, 0.0104f, -0.017f);
+        p[0][11] = new Vector3(138f, 0f, 0f);
+        p[1][5] = new Vector3(0.0006f, 0.0101f, -0.0162f);
+        p[1][11] = new Vector3(105f, 0f, 0f);
+        p[2][5] = new Vector3(0.0003f, 0.011f, -0.0173f);
+        p[2][7] = new Vector3(99.5f, 0f, 0f);
+        p[2][11] = new Vector3(-12f, 0f, 0f);
+        p[3][5] = new Vector3(0.0011f, 0.009f, -0.0153f);
+        p[3][11] = new Vector3(159f, 0f, 0f);
+        p[4][5] = new Vector3(0.002f, 0.0091f, -0.016f);
+        p[4][11] = new Vector3(180f, 0f, 0f);
+        return all;
+    }
+
+    /// <summary>The lines of a pose of the Katana's guard or parry swings (KatanaPosed).</summary>
+    internal static Vector3[] PosedLines(int a, int k, bool defaults = false)
+    {
+        if (a == KatanaGuardMove) return defaults ? KatanaGuardCurlDefaults : KatanaGuardCurl;
+        var poses = (defaults ? KatanaParryCurlDefaults : KatanaParryCurl)[a - KatanaParry];
+        return poses[Math.Clamp(k, 0, poses.Length - 1)];
+    }
+
     /// <summary>
     /// (1.43.0) The Katana's guard's own lines, as an attack pose's (PoseCurl's: fingers 0-3, right hand turn 4, left
     /// hand place and turn on the hilt 5-6, elbows 7, forearm rolls 8, sheath place and turn 9-10, blade twist 11; 12
@@ -77,6 +133,7 @@ internal static partial class Combo
         var g = new Vector3[13];
         g[9] = new Vector3(-0.0035f, 0.0019f, -0.0183f);
         g[10] = new Vector3(36.75f, -1.25f, 0f);
+        g[11] = new Vector3(90.75f, 0f, 0f); // (1.5.8, the user's, 2026-12-26)
         return g;
     }
 
@@ -191,8 +248,10 @@ internal static partial class Combo
     // (1.24.4: Sheathing at the user's 0.745; 1.24.5: 0.75, as the editor showed it.)
     // (1.42.4: the Stalingrad's slashes at attack speed 0.8, the user's wish: 0.8 / its own 0.65.)
     // (1.43.6: the spin cut (18) at the user's 0.75.)
+    // (1.5.8: the Sabre's parry swings (12, 31) and the Katana's (32, 33) at the user's 1.5.)
     internal static readonly float[] MoveSpeedDefaults =
-        { 1f, 1f, 1f, 1f, 0.75f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, StalSlashSpeed, StalSlashSpeed, 1f, 0.75f, 1f, 1f, 1f, 1f };
+        { 1f, 1f, 1f, 1f, 0.75f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1.5f, 1f, 1f, StalSlashSpeed, StalSlashSpeed, 1f, 0.75f, 1f, 1f, 1f, 1f,
+          1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1.5f, 1.5f, 1.5f }; // (23-30 have none; 31 the Sabre's follow-up parry; 32, 33 the Katana's parries)
     private const float StalSlashSpeed = 0.8f / 0.65f; // (10-12 the Sabre's, 15-16 the Stalingrad's, 20-21 the hook's)
     internal static readonly float[] MoveSpeed = (float[])MoveSpeedDefaults.Clone();
 
@@ -225,8 +284,8 @@ internal static partial class Combo
     /// <summary>Pose at of move's blade twist (degrees round the blade, line 11), 0 for none (1.19.0).</summary>
     private static float PoseTwist(int move, int at)
     {
-        if (move == KatanaGuardMove) return Block.KatanaInHand ? KatanaGuardCurl[11].x : 0f; // (1.43.0)
-        if (move >= SabreSlash1 && (move <= HookRest || move is HookCharge or HookThrow)) // (1.31.0: the Sabre's, Stalingrad's and hook's, line 4)
+        if (KatanaPosed(move)) return Block.KatanaInHand ? PosedLines(move, at)[11].x : 0f; // (1.43.0)
+        if (move >= SabreSlash1 && (move <= HookRest || move is HookCharge or HookThrow or SabreParry2)) // (1.31.0: the Sabre's, Stalingrad's and hook's, line 4)
         {
             var mk = MoveCurl[move - SabreSlash1];
             return mk[Math.Clamp(at, 0, mk.Length - 1)][4].x;
@@ -236,8 +295,8 @@ internal static partial class Combo
         return keys[Math.Clamp(at, 0, keys.Length - 1)][11].x;
     }
 
-    /// <summary>Move a's left hand hangs free (one-handed: attack 1, putting it away, the dash cut).</summary>
-    internal static bool LeftFree(int a) => a == 0 || a == EditSheathe || a == EditDash;
+    /// <summary>Move a's left hand hangs free (one-handed: attack 1, putting it away, the dash cut, the parry swings).</summary>
+    internal static bool LeftFree(int a) => a == 0 || a == EditSheathe || a == EditDash || KatanaParryMove(a);
 
     /// <summary>The usual curl a pose's finger line is counted from (index/middle/ring or little/thumb).</summary>
     internal static Vector3 PoseCurlBase(int a, int line)
@@ -256,7 +315,7 @@ internal static partial class Combo
 
     private static Vector3[][][] MakeMoveCurl()
     {
-        var all = new Vector3[HookThrow - SabreSlash1 + 1][][]; // (1.41.2: up to the hook's throw)
+        var all = new Vector3[SabreParry2 - SabreSlash1 + 1][][]; // (1.41.2: up to the hook's throw; 1.5.8: to the last move)
         for (int s = 0; s < all.Length; s++)
         {
             all[s] = new Vector3[EditKeyCount(SabreSlash1 + s)][];
@@ -307,8 +366,27 @@ internal static partial class Combo
         ps[2][4] = new Vector3(-41.5f, 0f, 0f);
         ps[2][6] = new Vector3(0.0061f, 0.0302f, 0.0031f);
         ps[2][7] = new Vector3(0f, 0f, 22f);
-        ps[3][4] = new Vector3(77f, 0f, 0f);
-        ps[3][5] = new Vector3(55.25f, 0f, 0f);
+        // 1.5.8: settle as out. Its twist is another number for the same look: the edge it's counted from is another (LeadKeys).
+        ps[3][1] = ps[2][1];
+        ps[3][4] = new Vector3(51.0818f, 0f, 0f);
+        ps[3][6] = ps[2][6];
+        ps[3][7] = ps[2][7];
+        // 1.5.8, the follow-up parry: the sabre in her hand as in the slashes' last poses.
+        foreach (var p2 in all[SabreParry2 - SabreSlash1])
+        {
+            p2[6] = new Vector3(0.005f, 0.034f, 0f);
+            p2[7] = new Vector3(0f, 0f, 20f);
+        }
+        // The user's (2026-12-26): blade twist and elbow of each pose.
+        var pf = all[SabreParry2 - SabreSlash1];
+        pf[0][4] = new Vector3(50.25f, 0f, 0f);
+        pf[0][5] = new Vector3(-62f, 0f, 0f);
+        pf[1][4] = new Vector3(96f, 0f, 0f);
+        pf[2][4] = new Vector3(45.75f, 0f, 0f);
+        pf[2][5] = new Vector3(76.75f, 0f, 0f);
+        pf[3][4] = new Vector3(-58.25f, 0f, 0f);
+        pf[3][5] = new Vector3(86.75f, 0f, 0f);
+        pf[4][4] = new Vector3(-110f, 0f, 0f);
         // 1.40.2, the user's Stalingrad guard (2026-12-09): her left fingers closed more round the hilt.
         // 1.40.3, the user's Stalingrad slash elbows (2026-12-09).
         var t1 = all[StalSlash1 - SabreSlash1];
@@ -432,16 +510,20 @@ internal static partial class Combo
     internal static Vector3 StalGuardElbows => MoveCurl[StalGuard - SabreSlash1][0][5];
 
     /// <summary>
-    /// The usual curl a finger line of move a counts from: the melee grip ([Fingers]) for the right hand; for the left
-    /// the support grip on the Stalingrad's hilt, else open.
+    /// The usual curl a finger line of move a counts from: the melee grip (Flexible Finger Bones') for the right hand; for the left
+    /// the support grip on the Stalingrad's hilt, a fist on the Sabre's in its stab, else open.
     /// </summary>
     internal static Vector3 CurlBaseOf(int a, int line) => line switch
     {
         0 => new Vector3(Plugin.MeleeIndex.Value, Plugin.MeleeFingers.Value, Plugin.MeleeFingers.Value),
         1 => new Vector3(Plugin.MeleeFingers.Value, Plugin.MeleeThumb.Value, 0f),
-        2 => StalMove(a) ? new Vector3(Plugin.SupportIndex.Value, Plugin.SupportFingers.Value, Plugin.SupportFingers.Value) : Vector3.zero,
-        _ => StalMove(a) ? new Vector3(Plugin.SupportFingers.Value, Plugin.SupportThumb.Value, 0f) : Vector3.zero,
+        2 => StalMove(a) ? new Vector3(Plugin.SupportIndex.Value, Plugin.SupportFingers.Value, Plugin.SupportFingers.Value)
+           : a == SabreStab ? new Vector3(Fist(Plugin.SupportIndex.Value), Fist(Plugin.SupportFingers.Value), Fist(Plugin.SupportFingers.Value)) : Vector3.zero,
+        _ => StalMove(a) ? new Vector3(Plugin.SupportFingers.Value, Plugin.SupportThumb.Value, 0f)
+           : a == SabreStab ? new Vector3(Fist(Plugin.SupportFingers.Value), Fist(Plugin.SupportThumb.Value), 0f) : Vector3.zero,
     };
+
+    private static float Fist(float grip) => Math.Max(grip, StabFist); // (as Fingers has it round the Sabre's thin hilt)
 
     /// <summary>
     /// This frame's fingers of the Sabre, the Stalingrad or the hook (changes from the usual curl) added to
@@ -493,9 +575,9 @@ internal static partial class Combo
 
     private static void PoseCurlInto(int move, int at, ref Key key)
     {
-        if (move >= SabreSlash1 && move != KatanaGuardMove) // (1.28.0: the Sabre's, 1.29.0 the Stalingrad's and the hook's; fingers only)
+        if (move >= SabreSlash1 && !KatanaPosed(move)) // (1.28.0: the Sabre's, 1.29.0 the Stalingrad's and the hook's; fingers only)
         {
-            if (move > HookRest && move is not (HookCharge or HookThrow)) return;
+            if (move > HookRest && move is not (HookCharge or HookThrow or SabreParry2)) return;
             var sk = MoveCurl[move - SabreSlash1];
             var sc = sk[Math.Clamp(at, 0, sk.Length - 1)];
             key.CurlR = sc[0];
@@ -508,7 +590,7 @@ internal static partial class Combo
             return;
         }
         Vector3[] c;
-        if (move == KatanaGuardMove) c = KatanaGuardCurl; // (1.43.0: the Katana's guard)
+        if (KatanaPosed(move)) c = PosedLines(move, at); // (1.43.0: the Katana's guard, 1.5.8: its parries)
         else
         {
             if (move < 0 || move >= EditMoves) return;
@@ -590,6 +672,9 @@ internal static partial class Combo
         if (a == HookCharge) return defaults ? HookHoldDefault : HookHoldKey; // (1.41.2)
         if (a == HookThrow) return defaults ? HookThrowDefault : HookThrowKey;
         if (a == SabreParry) return defaults ? ParryDefaults[Math.Clamp(k, 0, 3)] : ParryKeys[Math.Clamp(k, 0, 3)];
+        if (a == SabreParry2) return (defaults ? Parry2Defaults : Parry2Keys)[Math.Clamp(k, 0, 4)]; // (1.5.8)
+        if (a == KatanaParry) return (defaults ? KatanaParryDefaults : KatanaParryKeys)[Math.Clamp(k, 0, 3)];
+        if (a == KatanaParry2) return (defaults ? KatanaParry2Defaults : KatanaParry2Keys)[Math.Clamp(k, 0, 4)];
         if (a == EditSheathe)
             return k <= 0 ? (defaults ? NotoSideDefault : NotoSide)
                  : k < NotoAtSheath ? (defaults ? NotoMidDefaults[k - 1] : NotoMid[k - 1])
@@ -644,6 +729,21 @@ internal static partial class Combo
             ParryKeys[Math.Clamp(k, 0, 3)] = b;
             return;
         }
+        if (a == SabreParry2) // (1.5.8)
+        {
+            Parry2Keys[Math.Clamp(k, 0, 4)] = b;
+            return;
+        }
+        if (a == KatanaParry)
+        {
+            KatanaParryKeys[Math.Clamp(k, 0, 3)] = b;
+            return;
+        }
+        if (a == KatanaParry2)
+        {
+            KatanaParry2Keys[Math.Clamp(k, 0, 4)] = b;
+            return;
+        }
         if (a == EditSheathe)
         {
             if (k <= 0) NotoSide = b;
@@ -694,12 +794,14 @@ internal static partial class Combo
         if (!Util.Alive(cp)) return null;
         var slot = cp.WeaponSlot;
         if (!Util.Alive(slot) || !Util.Alive(slot.parent)) return null;
-        return _bodyFramed ? _bodyWorld : slot.parent.rotation * _eyeRot;
+        // (1.5.8: with her hips' turn, which the weapons' parent has already: a drag went up to 33 degrees beside the mouse.)
+        return _bodyFramed ? Swing.HipTurn * _bodyWorld : slot.parent.rotation * _eyeRot;
     }
 
     /// <summary>Key k of move a's hand numbers in the world: her view turned with her chest (as ToKey turns them).</summary>
     internal static Quaternion? EditHandFrame(int a, int k)
     {
+        if (a == SabreStab) return StabHandFrame(k); // (1.5.8)
         var view = EditViewFrame();
         if (view is null) return null;
         var key = EditKeyShown(a, k);
@@ -711,9 +813,13 @@ internal static partial class Combo
     private static Key EditPoseKey(int a, int k)
     {
         if (a == KatanaGuardMove) return KatanaGuardPose(); // (1.43.0)
+        if (a == SabreStab) return ToKey(StabNow(StabAt(k))); // (1.5.8)
         if (a == SabreSlash1 || a == SabreSlash2) return ToKey(Hits, (a - SabreSlash1) * 4, Math.Clamp(k, 0, 3));
         if (a == SabreParry) // (1.39.0: the contact is the guard; 1.39.1: unless it has a pose of its own)
             return k <= 0 && ParryFromGuard ? SabreGuardKey() : ToKey(ParryKeys, 0, Math.Clamp(k, 0, 3));
+        if (a == SabreParry2) return ToKey(Parry2Keys, 0, Math.Clamp(k, 0, 4)); // (1.5.8)
+        if (a == KatanaParry) return ToKey(KatanaParryKeys, 0, Math.Clamp(k, 0, 3));
+        if (a == KatanaParry2) return ToKey(KatanaParry2Keys, 0, Math.Clamp(k, 0, 4));
         if (a >= StalSlash1 && a <= StalJump) return ToKey(TwoHandedHits, (a - StalSlash1) * 4, Math.Clamp(k, 0, 3));
         if (a == StalSpin) return k <= 0 ? SpinWindKey() : SpinOutKey();
         if (a == HookSlash1 || a == HookSlash2) return ToKey(HookHits, (a - HookSlash1) * 4, Math.Clamp(k, 0, 3));
@@ -736,9 +842,13 @@ internal static partial class Combo
         return a <= 0 && k <= 0 ? RiseWindKey() : ToKey(KatanaHits, AttackStep(a) * 4, Math.Clamp(k, 0, 3));
     }
 
+    // (1.5.8) The replay has come to where she lets the sabre down in the game: the seconds that takes, slowed like the replay.
+    private static float _editDown;
+
     /// <summary>The editor's pose: the picked key held, or the move replayed slowly.</summary>
     private static Key EditPose(in Key rest)
     {
+        _editDown = 0f;
         int a = EditAttack >= SabreSlash1 ? EditAttack : Math.Clamp(EditAttack, 0, EditMoves - 1);
         if (EditPlay >= 0f)
         {
@@ -758,6 +868,7 @@ internal static partial class Combo
     {
         pose = default;
         t *= SpeedOf(a); // (the move's own speed, 1.24.0)
+        if (a == SabreStab) return StabReplay(rest, t, out pose); // (1.5.8)
         if (a == KatanaGuardMove) // (1.43.0) from the ready hold up into the guard (slowed), then held
         {
             pose = Blend(rest, EditPoseKey(a, 0), Ease(Math.Min(1f, t / EditWind)));
@@ -777,32 +888,22 @@ internal static partial class Combo
             else pose = thrown;
             return t < inT + outT + 2f;
         }
-        if (a == SabreParry)
+        if (a is SabreParry or SabreParry2 || KatanaParryMove(a))
         {
-            // The parry swing as ParrySwing plays it, at 40% (it's over in under a second), from and back to rest.
+            // The parry swing as in game (ParryPath), at 40% (it's over in under a second), from and back to rest; the
+            // follow-up (1.5.8) from where the first swing ends, shown a moment first. The Katana's from and back to its guard.
             t *= 0.4f;
-            Key c0 = EditPoseKey(a, 0), c1 = EditPoseKey(a, 1), c2 = EditPoseKey(a, 2), c3 = EditPoseKey(a, 3);
-            if (t < ParryIn0)
+            bool second = a is SabreParry2 or KatanaParry2, katana = KatanaParryMove(a);
+            var home = katana ? KatanaGuardPose() : rest;
+            var from = home;
+            if (second)
             {
-                pose = Blend(rest, c0, Ease(t / ParryIn0));
-                return true;
+                from = EditPoseKey(katana ? KatanaParry : SabreParry, 3);
+                t = Math.Max(0f, t - 0.12f);
             }
-            t -= ParryIn0;
-            if (t < ParrySnap0)
-            {
-                float u = 1f - t / ParrySnap0, e = 1f - u * u * u;
-                pose = e < 0.45f ? Blend(c0, c1, e / 0.45f) : Blend(c1, c2, (e - 0.45f) / 0.55f);
-                return true;
-            }
-            t -= ParrySnap0;
-            if (t < ParryHold0)
-            {
-                pose = Blend(c2, c3, Ease(t / ParryHold0));
-                return true;
-            }
-            t -= ParryHold0;
-            pose = Blend(c3, rest, Ease(Math.Min(1f, t / ParryBack0)));
-            return t < ParryBack0 + 0.3f;
+            pose = ParryPath(second, from, home, t);
+            if (!katana && t >= ParryOut(second)) _editDown = (0.15f + ParryBack0) / 0.4f;
+            return t < ParryOut(second) + 0.15f + ParryBack0 + 0.2f;
         }
         if (a == StalSpin)
         {
@@ -866,7 +967,8 @@ internal static partial class Combo
             var st = SabreSettle[SettleIndex(a)];
             float hold = st.x * 2f, back = Math.Max(0.05f, st.y) * 2f;
             pose = t < hold ? hit.End : Blend(hit.End, rest, Ease(Math.Min(1f, (t - hold) / back)));
-            return t < hold + back + 0.3f;
+            if (t >= hold) _editDown = DownAfterCut(SettleIndex(a)) * 2f / SpeedOf(a);
+            return t < hold + DownAfterCut(SettleIndex(a)) * 2f + 0.3f;
         }
         pose = hit.End;
         return t < EditHold;

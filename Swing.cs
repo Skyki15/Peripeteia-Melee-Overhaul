@@ -40,6 +40,10 @@ internal static partial class Swing
     public static void Reset()
     {
         _twist = _lean = _lunge = _dip = _side = _viewTurn = 0f;
+        Right.T = Left.T = 1f;
+        Right.Taken = Left.Taken = false;
+        EndOver();
+        ResetStab();
     }
 
     // ------------------------------------------------------------------ restore
@@ -103,7 +107,7 @@ internal static partial class Swing
         var slot = cp.WeaponSlot;
         if (!Util.Alive(slot) || !Bones() || Block.DrawnSabre() is null)
         {
-            Reset();
+            if (!LetGo(cp, slot)) Reset(); // (1.5.8: the Sabre stuck in a wall mid-stab: she eases back out of the lunge)
             return;
         }
         try
@@ -362,26 +366,28 @@ internal static partial class Swing
     private static void Place(CameraPivot cp, Transform slot)
     {
         var pivot = slot.parent;
-        var cam = cp.AttachedCam;
-        var camT = Util.Alive(cam) ? cam.transform : null;
         var up = Vector3.up;
-        var right = camT is not null ? camT.right : Util.Alive(pivot) ? pivot.right : Vector3.right;
-        // (1.18.2) The Katana's poses go by her body in third person, not the camera: so do its turns and her weight.
-        if (Combo.FrameRight(cp, pivot, out var bodyRight)) right = bodyRight;
-        right.y = 0f;
-        right = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
+        var right = FlatRight(cp, pivot, out var camT);
         var forward = Vector3.Cross(right, up);
 
+        LeftOver(); // (1.5.8: her left arm still on its way down from the hilt after a stab)
+
         // Her body as the game left it, for the combo's next keys.
-        Carry.LeftArmBones(out var leftShoulder, out _, out _);
+        bool leftArm = Carry.LeftArmBones(out var leftShoulder, out var leftElbow, out var leftHand);
+        var chestAt = Util.Alive(_chest) ? _chest.position : _spine.position;
         Combo.ObserveBody(pivot, _spine.position, _upperArm.position,
-            Util.Alive(leftShoulder) ? leftShoulder.position : _upperArm.position - right * 0.34f, right);
+            Util.Alive(leftShoulder) ? leftShoulder.position : _upperArm.position - right * 0.34f, right,
+            _hips.position, chestAt, Util.Alive(_upperChest) ? _upperChest.position : chestAt,
+            Util.Alive(_lFoot) && Util.Alive(_rFoot) ? _hips.position.y - Math.Min(_lFoot.position.y, _rFoot.position.y) : 0.87f);
         // (1.43.8) How far her right arm reaches, shoulder to wrist (putting the Katana away keeps its first pose in reach).
-        Combo.ArmReach = (_lowerArm.position - _upperArm.position).magnitude + (_hand.position - _lowerArm.position).magnitude;
+        Combo.ArmReach = NoteArm(Now, _upperArm, _lowerArm, _hand, forward);
+        if (leftArm) Combo.ArmReachLeft = NoteArm(NowLeft, leftShoulder, leftElbow, leftHand, forward);
+        bool bothArms = leftArm && Block.TwoHandedDrawn;
 
         bool driving = Combo.Driving;
         bool twoHanded = Block.BothHandsDrawn; // (the Katana's hold is measured before the camera moves: MeasureLeftBeforeLate)
-        if (Block.TwoHandedDrawn && !driving && Math.Abs(_twist) < 0.01f && Math.Abs(_lean) < 0.01f) MeasureLeft(slot);
+        if (Block.TwoHandedDrawn && !driving && Block.GuardRaised <= 0f // (1.5.8: not while the guard has her left hand up the blade)
+            && Math.Abs(_twist) < 0.01f && Math.Abs(_lean) < 0.01f) MeasureLeft(slot);
         if (driving)
         {
             _twist = Combo.Twist;
@@ -391,39 +397,169 @@ internal static partial class Swing
             _side = Combo.Side;
             _viewTurn = Combo.ViewTurn;
         }
-        else
-        {
-            float dt = Time.deltaTime; // game time, so slow motion slows it too
-            float deg = dt * 240f, m = dt * 0.8f; // back to standing within a fraction of a second
-            _twist = Mathf.MoveTowards(_twist, 0f, deg);
-            _lean = Mathf.MoveTowards(_lean, 0f, deg);
-            _lunge = Mathf.MoveTowards(_lunge, 0f, m);
-            _dip = Mathf.MoveTowards(_dip, 0f, m);
-            _side = Mathf.MoveTowards(_side, 0f, m);
-            _viewTurn = Mathf.MoveTowards(_viewTurn, 0f, deg);
-        }
+        else EaseBack();
+        StabParts(driving); // (1.5.8: her stride and her left hand on the hilt in the Sabre's stab)
+        if (!Combo.StabPosed) _letGo = 0f; // (it's over: nothing to ease out of when she puts the sabre away)
         bool body = Math.Abs(_twist) > 0.01f || Math.Abs(_lean) > 0.01f || Math.Abs(_lunge) > 1e-4f
-                    || Math.Abs(_dip) > 1e-4f || Math.Abs(_side) > 1e-4f;
-        if (!driving && !body) return;
+                    || Math.Abs(_dip) > 1e-4f || Math.Abs(_side) > 1e-4f || _stride > 0.001f || _both > 0.001f;
+        if (!driving && !body)
+        {
+            LetArm(Right, Now, _upperArm, _lowerArm, _hand, forward); // (1.5.8)
+            if (bothArms) LetArm(Left, NowLeft, leftShoulder, leftElbow, leftHand, forward);
+            return;
+        }
         if (!Carry.Grip(out var gripPos, out var gripRot)) return;
         if (Block.KatanaInHand && !Iai.Sheathed) KatanaHands.AdjustRight(ref gripPos, ref gripRot); // (her hand slid/turned on the hilt)
         // (1.38.0) A Sabre pose's own grip: the sabre moved and turned in her hand (so her hand moves on it), its elbow.
         float sabreElbow = 0f;
-        if (Combo.PoseSabreGrip(out var sGrip, out var sTurn, out sabreElbow, out float sTwist))
+        if (Combo.PoseSabreGrip(out var sGrip, out var sTurn, out sabreElbow))
         {
             var sf = gripRot * Combo.SwordFrame;
             var turn = sf * Quaternion.Euler(sTurn) * Quaternion.Inverse(sf);
-            // (1.39.0) Turned round its length in her hand (the guard's twist at the parry's contact): about her hand,
-            // which doesn't turn with it.
-            var t = sTwist != 0f ? turn * (sf * Quaternion.AngleAxis(sTwist, Vector3.up) * Quaternion.Inverse(sf)) : turn;
-            gripRot = t * gripRot;
-            gripPos = t * gripPos + turn * (sf * sGrip);
+            gripRot = turn * gripRot;
+            gripPos = turn * (gripPos + sf * sGrip);
+        }
+        var eye = Combo.StabPosed ? Combo.EyeWorld(pivot) : Vector3.zero; // (for the log)
+
+        // 1. and 2. Her body.
+        if (!driving && Carry.Owned && HeldNow(slot, out var place, out var turned)) // (1.5.8: as the guard has it in her hand)
+        {
+            var sf = gripRot * Combo.SwordFrame;
+            var turn = sf * turned * Quaternion.Inverse(sf);
+            gripRot = turn * gripRot;
+            gripPos = turn * (gripPos + sf * place);
+        }
+        PoseBody(cp, camT, up, right, forward, driving, out var spinQ);
+        if (!driving && (_bodyOver || Carry.Hangs)) // (1.5.8: her arm hangs, or is on its way: ArmOver puts the sabre in it.)
+        {
+            NoteArm(Right, _upperArm, _lowerArm, _hand, forward);
+            return;
         }
 
+        // Her chest's own frame (turned with her).
+        var chestQ = spinQ * Quaternion.AngleAxis(_twist + Combo.ChestYaw, up);
+        var cRight = chestQ * right;
+        var cForward = chestQ * forward;
+
+        // (1.43.7) The Katana going into its sheath: onto the sheath as it hangs this frame, before her hand goes on it.
+        if (Block.KatanaInHand && !Iai.Sheathed && Combo.SheathDepth(out float sheathDepth)) OntoSheath(slot, sheathDepth);
+
+        // 3. The hand on the sabre's grip (the slot went with her weapons). The elbow points away from her
+        //    body: down and out, or out and up while the hand is raised above the shoulder (clear of her head).
+        var handRot = slot.rotation * Quaternion.Inverse(gripRot);
+        var handPos = slot.position - handRot * gripPos;
+        float raised = Mathf.Clamp01((handPos.y - _upperArm.position.y) / 0.25f);
+        var elbowHint = Vector3.Lerp(-up + cRight * 0.5f, cRight + up * 0.3f + cForward * 0.2f, raised);
+        bool drawn = Block.KatanaInHand && !Iai.Sheathed;
+        Combo.PoseArms(out var poseElbows, out var poseRolls); // (the pose's own, 1.16.0)
+        if (!drawn && Combo.PoseStalElbows(out var stalElbows)) sabreElbow = stalElbows.x; // (the Stalingrad's, 1.40.2)
+        float elbowHeld = 2f * (1f - Combo.Letting);
+        if (Combo.StabPosed) // (1.5.8)
+        {
+            elbowHint = StabElbow(false, _upperArm, _lowerArm, _hand, handPos, handPos, elbowHint, sabreElbow);
+            elbowHeld = ElbowHeld;
+            sabreElbow = 0f;
+        }
+        if (driving)
+            Reach(_upperArm, _lowerArm, _hand, handPos, handRot,
+                  elbowHint, elbowHeld, drawn ? KatanaHands.RightElbow + poseElbows.x : sabreElbow, drawn ? poseRolls.x : 0f); // (the Katana editor's elbow)
+        else Reach(_upperArm, _lowerArm, _hand, handPos, handRot, elbowHint, 0f); // (only her body on its way back)
+        EaseElbow(Right, _upperArm, _lowerArm, _hand, driving, forward);
+        if (!_measured) Measure(cRight, cForward);
+        _rightShort = (_hand.position - handPos).magnitude;
+        if ((_hand.position - handPos).sqrMagnitude > 1e-4f) // out of reach: the sabre to the hand
+        {
+            Remember(slot);
+            if (drawn && Combo.GoingIn)
+            {
+                // (1.21.0) Going into its sheath: only along its own length, so it stays in the sheath.
+                Sheath.BladeInSlot(out _, out var along);
+                var way = slot.rotation * along;
+                slot.SetPositionAndRotation(slot.position + way * Vector3.Dot(_hand.position - handPos, way), slot.rotation);
+            }
+            else slot.SetPositionAndRotation(_hand.position + handRot * gripPos, handRot * gripRot);
+        }
+
+        // 4. The tip stays above the floor (else a low follow-through scrapes it and the game throws stone
+        //    sparks): the blade is tipped up about her hand just enough. (Not in the Sabre's stab: it goes where she aims. Nor
+        //    into the guard, 1.5.8: crouching, its tip hangs below the floor, and past straight down the blade was swung round.)
+        if (!Combo.StabPosed && !Combo.ToGuard && Util.Alive(_lFoot) && Util.Alive(_rFoot) && Carry.TipInSlot(out var tipLocal))
+        {
+            float floor = Math.Min(_lFoot.position.y, _rFoot.position.y) - 0.07f + TipClearance;
+            var grip = _hand.position;
+            var v = slot.position + slot.rotation * tipLocal - grip;
+            float len = v.magnitude;
+            if (grip.y + v.y < floor && len > 0.1f)
+            {
+                float wantY = Math.Clamp(floor - grip.y, -len * 0.99f, len * 0.99f);
+                var flat = new Vector3(v.x, 0f, v.z);
+                if (flat.sqrMagnitude < 1e-6f) flat = cForward;
+                var want = flat.normalized * MathF.Sqrt(len * len - wantY * wantY) + up * wantY;
+                var q = Quaternion.FromToRotation(v, want);
+                Remember(slot);
+                Remember(_hand);
+                slot.SetPositionAndRotation(grip + q * (slot.position - grip), q * slot.rotation);
+                _hand.rotation = q * _hand.rotation;
+            }
+        }
+
+        // 5. A two-handed sword: the left hand on the hilt too.
+        if (twoHanded) LeftOnHilt(slot, up, cRight);
+        if (bothArms) EaseElbow(Left, leftShoulder, leftElbow, leftHand, _leftHiltFrame == Time.frameCount, forward);
+        else if (_both > 0.001f && Block.SabreInHand) LeftOnSabre(slot, up, cRight, cForward); // (1.5.8: the Sabre's stab)
+        if (Block.KatanaInHand) LeftFree(up);
+        AfterStab(slot, camT, eye);
+    }
+
+    /// <summary>Not posed any more: back to standing within a fraction of a second.</summary>
+    private static void EaseBack()
+    {
+        if (_bodyOver) // (1.5.8: in step with her arm)
+        {
+            float o = Over;
+            _twist = _twist0 * o;
+            _lean = _lean0 * o;
+            _lunge = _lunge0 * o;
+            _dip = _dip0 * o;
+            _side = _side0 * o;
+            _viewTurn = _viewTurn0 * o;
+            if (o <= 0f)
+            {
+                _bodyOver = false;
+                _stride = 0f;
+            }
+            return;
+        }
+        float dt = Dt;
+        float deg = dt * 240f, m = dt * 0.8f;
+        _twist = Mathf.MoveTowards(_twist, 0f, deg);
+        _lean = Mathf.MoveTowards(_lean, 0f, deg);
+        _lunge = Mathf.MoveTowards(_lunge, 0f, m);
+        _dip = Mathf.MoveTowards(_dip, 0f, m);
+        _side = Mathf.MoveTowards(_side, 0f, m);
+        _viewTurn = Mathf.MoveTowards(_viewTurn, 0f, deg);
+    }
+
+    /// <summary>Her view's flat right (with the Katana's poses in third person her body's), and the camera's transform.</summary>
+    private static Vector3 FlatRight(CameraPivot cp, Transform pivot, out Transform camT)
+    {
+        var cam = cp.AttachedCam;
+        camT = Util.Alive(cam) ? cam.transform : null;
+        var right = camT is not null ? camT.right : Util.Alive(pivot) ? pivot.right : Vector3.right;
+        // (1.18.2) The Katana's poses go by her body in third person, not the camera: so do its turns and her weight.
+        if (Combo.FrameRight(cp, pivot, out var bodyRight)) right = bodyRight;
+        right.y = 0f;
+        return right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
+    }
+
+    /// <summary>Her body into the pose: 1. about the hips, with her weight and her feet; 2. her spine and neck.</summary>
+    private static void PoseBody(CameraPivot cp, Transform camT, Vector3 up, Vector3 right, Vector3 forward, bool driving,
+                                 out Quaternion spinQ)
+    {
         // 1. Her whole body about the hips, and her weight; feet back where they were. The spin cut (Combo.Spin) turns
         //    her all the way round: her feet turn with it (pivoting under her), and so does her head.
         float hipTurn = _twist * Combo.HipShare;
-        var spinQ = Quaternion.AngleAxis(driving ? Combo.Spin : 0f, up);
+        spinQ = Quaternion.AngleAxis(driving ? Combo.Spin : 0f, up);
         var hipQ = spinQ * Quaternion.AngleAxis(hipTurn, up);
         var hipsPos = _hips.position;
         var shift = forward * _lunge + right * _side - up * _dip;
@@ -453,7 +589,8 @@ internal static partial class Swing
                 Move(camT, camQ, hipsPos + shift * follow - camQ * hipsPos);
             }
         }
-        if (legs)
+        if (legs && _stride > 0.001f) Stride(hipsPos, lFoot, lFootRot, rFoot, rFootRot, up, right, forward); // (1.5.8: the Sabre's stab)
+        else if (legs)
         {
             Reach(_lThigh, _lShin, _lFoot, hipsPos + spinQ * (lFoot - hipsPos), spinQ * lFootRot, spinQ * forward);
             Reach(_rThigh, _rShin, _rFoot, hipsPos + spinQ * (rFoot - hipsPos), spinQ * rFootRot, spinQ * forward);
@@ -466,74 +603,17 @@ internal static partial class Swing
         float sSpine = upper ? 0.3f : chest ? 0.5f : 1f;
         float sChest = upper ? 0.35f : 0.5f;
         var sRight = spinQ * right; // (her right, turned round with the spin cut)
-        total = Turn(_spine, chestTurn, sSpine, sRight, total);
-        if (chest) total = Turn(_chest, chestTurn, sChest, sRight, total);
-        if (upper) total = Turn(_upperChest, chestTurn, 0.35f, sRight, total);
+        // (1.5.8, the Sabre's stab: _straight = she leans straight ahead however she's turned, the axis turned back by the
+        // turn the bones above still add.)
+        Vector3 LeanAxis(float left) => _straight > 0f ? Quaternion.AngleAxis(-chestTurn * left * _straight, up) * sRight : sRight;
+        total = Turn(_spine, chestTurn, sSpine, LeanAxis(1f), total);
+        if (chest) total = Turn(_chest, chestTurn, sChest, LeanAxis(1f - sSpine), total);
+        if (upper) total = Turn(_upperChest, chestTurn, 0.35f, LeanAxis(1f - sSpine - sChest), total);
         if (Util.Alive(_neck))
         {
             Remember(_neck);
             _neck.rotation = spinQ * Quaternion.Inverse(total) * _neck.rotation;
         }
-
-        // Her chest's own frame (turned with her).
-        var chestQ = spinQ * Quaternion.AngleAxis(_twist + Combo.ChestYaw, up);
-        var cRight = chestQ * right;
-        var cForward = chestQ * forward;
-
-        // (1.43.7) The Katana going into its sheath: onto the sheath as it hangs this frame, before her hand goes on it.
-        if (Block.KatanaInHand && !Iai.Sheathed && Combo.SheathDepth(out float sheathDepth)) OntoSheath(slot, sheathDepth);
-
-        // 3. The hand on the sabre's grip (the slot went with her weapons). The elbow points away from her
-        //    body: down and out, or out and up while the hand is raised above the shoulder (clear of her head).
-        var handRot = slot.rotation * Quaternion.Inverse(gripRot);
-        var handPos = slot.position - handRot * gripPos;
-        float raised = Mathf.Clamp01((handPos.y - _upperArm.position.y) / 0.25f);
-        var elbowHint = Vector3.Lerp(-up + cRight * 0.5f, cRight + up * 0.3f + cForward * 0.2f, raised);
-        bool drawn = Block.KatanaInHand && !Iai.Sheathed;
-        Combo.PoseArms(out var poseElbows, out var poseRolls); // (the pose's own, 1.16.0)
-        if (!drawn && Combo.PoseStalElbows(out var stalElbows)) sabreElbow = stalElbows.x; // (the Stalingrad's, 1.40.2)
-        Reach(_upperArm, _lowerArm, _hand, handPos, handRot,
-              elbowHint, 2f, drawn ? KatanaHands.RightElbow + poseElbows.x : sabreElbow, drawn ? poseRolls.x : 0f); // (the Katana editor's elbow)
-        if (!_measured) Measure(cRight, cForward);
-        _rightShort = (_hand.position - handPos).magnitude;
-        if ((_hand.position - handPos).sqrMagnitude > 1e-4f) // out of reach: the sabre to the hand
-        {
-            Remember(slot);
-            if (drawn && Combo.GoingIn)
-            {
-                // (1.21.0) Going into its sheath: only along its own length, so it stays in the sheath.
-                Sheath.BladeInSlot(out _, out var along);
-                var way = slot.rotation * along;
-                slot.SetPositionAndRotation(slot.position + way * Vector3.Dot(_hand.position - handPos, way), slot.rotation);
-            }
-            else slot.SetPositionAndRotation(_hand.position + handRot * gripPos, handRot * gripRot);
-        }
-
-        // 4. The tip stays above the floor (else a low follow-through scrapes it and the game throws stone
-        //    sparks): the blade is tipped up about her hand just enough.
-        if (Util.Alive(_lFoot) && Util.Alive(_rFoot) && Carry.TipInSlot(out var tipLocal))
-        {
-            float floor = Math.Min(_lFoot.position.y, _rFoot.position.y) - 0.07f + TipClearance;
-            var grip = _hand.position;
-            var v = slot.position + slot.rotation * tipLocal - grip;
-            float len = v.magnitude;
-            if (grip.y + v.y < floor && len > 0.1f)
-            {
-                float wantY = Math.Clamp(floor - grip.y, -len * 0.99f, len * 0.99f);
-                var flat = new Vector3(v.x, 0f, v.z);
-                if (flat.sqrMagnitude < 1e-6f) flat = cForward;
-                var want = flat.normalized * MathF.Sqrt(len * len - wantY * wantY) + up * wantY;
-                var q = Quaternion.FromToRotation(v, want);
-                Remember(slot);
-                Remember(_hand);
-                slot.SetPositionAndRotation(grip + q * (slot.position - grip), q * slot.rotation);
-                _hand.rotation = q * _hand.rotation;
-            }
-        }
-
-        // 5. A two-handed sword: the left hand on the hilt too.
-        if (twoHanded) LeftOnHilt(slot, up, cRight);
-        if (Block.KatanaInHand) LeftFree(up);
     }
 
     private const float TipClearance = 0.12f; // metres above the floor
@@ -609,6 +689,7 @@ internal static partial class Swing
         var leftPos = _leftPos;
         var leftRot = _leftRot;
         if (Block.IsKatana(sword)) KatanaHands.AdjustLeft(ref leftPos, ref leftRot); // (slid/turned on the hilt)
+        else if (Combo.UpBlade > 0f) Block.GuardHold(true, Combo.UpBlade, ref leftPos, ref leftRot); // (1.5.8: into the guard)
         var target = Vector3.Lerp(hand.position, slot.position + slot.rotation * leftPos, w);
         var rot = Quaternion.Slerp(hand.rotation, slot.rotation * leftRot, w);
         if (!_guardReachLogged && w > 0.99f && Combo.KatanaGuardUp)
@@ -624,7 +705,8 @@ internal static partial class Swing
         bool katana = Block.IsKatana(sword);
         Combo.PoseArms(out var poseElbows, out var poseRolls); // (the pose's own, 1.16.0)
         float stalLeft = !katana && Combo.PoseStalElbows(out var stalEl) ? -stalEl.y * w : 0f; // (the Stalingrad's, 1.40.2)
-        Reach(upper, lower, hand, target, rot, -up - cRight * 0.6f, 1f, katana ? -(KatanaHands.LeftElbow + poseElbows.y * w) : stalLeft,
+        // (1.5.8: into the guard, her elbow over to where the game has it, as the right one's.)
+        Reach(upper, lower, hand, target, rot, -up - cRight * 0.6f, 1f - Combo.Letting, katana ? -(KatanaHands.LeftElbow + poseElbows.y * w) : stalLeft,
               katana ? -poseRolls.y * w : 0f); // (the pose's part as far as the hand is on the hilt; LeftFree the rest)
         _leftHiltFrame = Time.frameCount;
         _leftHiltWeight = w;
@@ -757,6 +839,97 @@ internal static partial class Swing
             if (along.sqrMagnitude > 1e-8f) lower.rotation = Quaternion.AngleAxis(roll, along.normalized) * lower.rotation;
         }
         end.rotation = rot;
+    }
+
+    // ------------------------------------------------------------------ her elbows, as the combo takes an arm or lets go
+
+    // (1.5.8) The combo has her elbow out to the side, the game and the carry have it under her arm: it snapped over in a
+    // single frame at the end of every cut, in first person with her whole forearm. Now it stays on the side it was last
+    // shown on and goes over bit by bit, round the line from her shoulder to her hand: her hand stays where it is.
+    // (Her left arm too with the Sword of Stalingrad, which she holds in both hands.)
+    private const float ElbowLet = 0.35f, ElbowTake = 0.12f; // seconds: let go of (real time, as her arm sinks: Carry), and taken
+
+    private sealed class Arm
+    {
+        public Vector3 Shoulder, Elbow, Hand, Forward; // as last shown (world), and where she looked
+        public int Frame = -10;
+        public bool Taken;    // the combo had it
+        public float T = 1f;  // 0..1 over to where its elbow goes now
+        public Vector3 Side;  // the side it was on before (world), brought along with her arm
+        public float Turn;    // degrees from there to where it goes (counted on: never suddenly the other way round)
+    }
+
+    private static readonly Arm Right = new(), Left = new(), Now = new(), NowLeft = new(); // (Now: as the game has it this frame)
+
+    /// <summary>Notes how an arm is; how far it reaches, shoulder to wrist (metres).</summary>
+    private static float NoteArm(Arm arm, Transform upper, Transform lower, Transform hand, Vector3 forward)
+    {
+        arm.Shoulder = upper.position;
+        arm.Elbow = lower.position;
+        arm.Hand = hand.position;
+        arm.Forward = forward;
+        arm.Frame = Time.frameCount;
+        return (arm.Elbow - arm.Shoulder).magnitude + (arm.Hand - arm.Elbow).magnitude;
+    }
+
+    /// <summary>The combo doesn't have this arm: its elbow on its way back, or as the game has it.</summary>
+    private static void LetArm(Arm arm, Arm now, Transform upper, Transform lower, Transform hand, Vector3 forward)
+    {
+        if (arm.Taken || arm.T < 1f)
+        {
+            EaseElbow(arm, upper, lower, hand, false, forward);
+            return;
+        }
+        arm.Shoulder = now.Shoulder;
+        arm.Elbow = now.Elbow;
+        arm.Hand = now.Hand;
+        arm.Forward = forward;
+        arm.Frame = now.Frame;
+    }
+
+    /// <summary>
+    /// (1.5.8) The elbow would turn round the line from the shoulder to the hand to somewhere else at once (the Sabre or the
+    /// hook, blocking out of a cut on the run; the Sword of Stalingrad, her left hand going up the blade): it goes over there
+    /// like after a change of who has her arm.
+    /// </summary>
+    private static bool Hops(Arm arm, Vector3 shoulder, Vector3 elbow, Vector3 hand, Vector3 forward)
+    {
+        if (Time.frameCount - arm.Frame > 1 || !(Block.SabreInHand || Block.HookDrawn || Combo.NearGuard)) return false;
+        Vector3 line = hand - shoulder, was = arm.Hand - arm.Shoulder;
+        var view = Quaternion.FromToRotation(arm.Forward, forward);
+        var before = Quaternion.FromToRotation(view * was, line) * (view * Vector3.ProjectOnPlane(arm.Elbow - arm.Shoulder, was));
+        var side = Vector3.ProjectOnPlane(elbow - shoulder, line);
+        if (arm.T < 1f) side = Quaternion.AngleAxis(-arm.Turn * (1f - Mathf.SmoothStep(0f, 1f, arm.T)), line) * side;
+        return side.magnitude > HopOut && before.magnitude > HopOut && Vector3.Angle(before, side) > HopTurn;
+    }
+
+    private const float HopOut = 0.06f, HopTurn = 50f; // metres off that line (less isn't seen), degrees in one frame
+
+    private static void EaseElbow(Arm arm, Transform upper, Transform lower, Transform hand, bool taken, Vector3 forward)
+    {
+        bool changed = taken != arm.Taken || Hops(arm, upper.position, lower.position, hand.position, forward);
+        arm.Taken = taken;
+        if (changed) arm.T = 0f;
+        else if (arm.T < 1f) arm.T = Math.Min(1f, arm.T + (taken ? Dt / ElbowTake : Time.unscaledDeltaTime / ElbowLet));
+        if (arm.T < 1f)
+        {
+            Vector3 a = upper.position, h = hand.position, line = h - a;
+            var side = Vector3.ProjectOnPlane(lower.position - a, line);
+            // The side it was on, brought along with her view and her arm from the last frame.
+            var view = Quaternion.FromToRotation(arm.Forward, forward);
+            var was = arm.Hand - arm.Shoulder;
+            if (changed) arm.Side = Vector3.ProjectOnPlane(arm.Elbow - arm.Shoulder, was);
+            arm.Side = Quaternion.FromToRotation(view * was, line) * (view * arm.Side);
+            if (Time.frameCount - arm.Frame > 1 || side.sqrMagnitude < 1e-6f || arm.Side.sqrMagnitude < 1e-6f)
+                arm.T = 1f; // (nothing to go by, or her arm is straight)
+            else
+            {
+                float turn = Vector3.SignedAngle(arm.Side, side, line);
+                arm.Turn = changed ? turn : arm.Turn + Mathf.DeltaAngle(arm.Turn, turn);
+                Reach(upper, lower, hand, h, hand.rotation, Vector3.zero, 0f, -arm.Turn * (1f - Mathf.SmoothStep(0f, 1f, arm.T)));
+            }
+        }
+        NoteArm(arm, upper, lower, hand, forward);
     }
 
     // ------------------------------------------------------------------ the skeleton

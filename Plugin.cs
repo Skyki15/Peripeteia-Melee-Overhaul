@@ -16,11 +16,12 @@ namespace MeleeOverhaul;
 /// GUID community.peripeteia.sabreblock. Briefly "Sword Overhaul", community.peripeteia.swordoverhaul.)
 /// </summary>
 [BepInPlugin(Guid, Name, Version)]
+[BepInDependency(Fingers.ModGuid, BepInDependency.DependencyFlags.SoftDependency)] // (loaded first if it's there)
 public class Plugin : BasePlugin
 {
     public const string Guid = "community.peripeteia.meleeoverhaul";
     public const string Name = "Melee Overhaul";
-    public const string Version = "1.5.7";
+    public const string Version = "1.5.8";
 
     internal static ManualLogSource L;
     private static System.Action _beforeRender; // kept alive for the before-render hook
@@ -93,6 +94,7 @@ public class Plugin : BasePlugin
     internal static readonly Fixed<float> JumpAttackSpeed = new(18.0f); // JumpAttackSpeed
     internal static readonly Fixed<bool> LogHits = new(false); // LogHits (was on for testing)
     internal static readonly Fixed<bool> RightClickStab = new(false); // RightClickStab
+    internal static readonly Fixed<bool> SabreStab = new(true);       // (1.5.8) the Sabre's own stab on right click, without a pistol in the left hand
     internal static readonly Fixed<float> SlashHeight = new(0.0f); // SlashHeight
     internal static readonly Fixed<float> SlashReach = new(0.0f); // SlashReach
     internal static readonly Fixed<float> Stance = new(35.0f); // Stance
@@ -146,16 +148,16 @@ public class Plugin : BasePlugin
     // renamed, or the "off" that 1.5.5 saved would stay.
     internal static ConfigEntry<bool> BlockUsesEnergy;
     internal static ConfigEntry<float> BlockEnergy, BlockEnergyTwoHanded; // percent of her full energy a blocked bullet costs
+    // (1.5.8, the user's wish, 2026-12-25) percent of her full energy an enemy killed with a perfect parry gives back
+    internal static ConfigEntry<float> ParryKillBody, ParryKillHead;
+    internal static ConfigEntry<float> StalingradKill; // the same for a kill with the Sword of Stalingrad (the user's wish, 2026-12-26)
     internal static ConfigEntry<bool> DualEnabled;     // the last pistol goes into her left hand by itself
     // (1.5.7, a player's comment on the mod page, 2026-12-22: the game hangs put-away weapons on her itself)
     internal static ConfigEntry<bool> WeaponsOnBody;   // the mod's own copies at her hip and on her back
     internal static ConfigEntry<bool> SheathEditorOn, HoldEditorOn, AttackEditorOn;
-    // [Fingers] Flexible Finger Bones, built in (1.11.0).
-    internal static ConfigEntry<bool> FingersOn;
-    internal static ConfigEntry<float> FingerCloseTime;
-    internal static ConfigEntry<float> GunFingers, GunTrigger, GunThumb;
-    internal static ConfigEntry<float> MeleeFingers, MeleeIndex, MeleeThumb;
-    internal static ConfigEntry<float> SupportFingers, SupportIndex, SupportThumb;
+    // Her usual grips, from Flexible Finger Bones' settings (Fingers.cs; [Fingers] here until it was a mod of its own again).
+    internal static readonly Fingers.Amount MeleeFingers = new("melee", 1, 0.6f), MeleeIndex = new("melee", 0, 0.6f), MeleeThumb = new("melee", 4, 0.6f);
+    internal static readonly Fingers.Amount SupportFingers = new("support", 1, 0.4f), SupportIndex = new("support", 0, 0.4f), SupportThumb = new("support", 4, 0.4f);
     // [Hook] the cord's throw: let go at once, and fully charged (in between, it grows evenly with the time it
     // whirled). Fixed (2026-11-29): briefly Mod Configurator settings, now the user's tuned values, hidden again.
     internal static readonly Fixed<float> HookQuickRange = new(5f);     // QuickThrowRange: metres (briefly 2, then 4)
@@ -232,6 +234,16 @@ public class Plugin : BasePlugin
         BlockEnergyTwoHanded = Config.Bind("General", "BlockEnergyStalingrad", 0.5f, new ConfigDescription(
             "Energy each bullet blocked with the Sword of Stalingrad costs, in percent of her full energy bar. Only with BlockUsesEnergy on.",
             new AcceptableValueRange<float>(0.1f, 5f), "Hidden"));
+        // The energy for kills: the user's values, found in game, and hidden from the Mod Configurator too (2026-12-26).
+        ParryKillBody = Config.Bind("General", "ParryKillEnergyBody", 5f, new ConfigDescription(
+            "Energy she gets back for killing an enemy with a perfect parry (Sabre or Katana) that hits the body, in percent of her full energy bar.",
+            new AcceptableValueRange<float>(1f, 10f), "Hidden"));
+        ParryKillHead = Config.Bind("General", "ParryKillEnergyHead", 10f, new ConfigDescription(
+            "Energy she gets back for killing an enemy with a perfect parry (Sabre or Katana) that hits the head, in percent of her full energy bar.",
+            new AcceptableValueRange<float>(1f, 10f), "Hidden"));
+        StalingradKill = Config.Bind("General", "StalingradKillEnergy", 3f, new ConfigDescription(
+            "Energy she gets back for each enemy she kills with the Sword of Stalingrad, in percent of her full energy bar.",
+            new AcceptableValueRange<float>(1f, 10f), "Hidden"));
         DualEnabled = Config.Bind("DualWield", "PistolInLeftHand", true,
             "The last pistol she held goes into her left hand when she draws the sabre or the Hook. Off: her left hand stays empty.");
         HookChargeCircle = Config.Bind("Hook", "ChargeCircle", true,
@@ -250,25 +262,10 @@ public class Plugin : BasePlugin
         // (1.43.9, the user: named the Melee Editor, for all melee weapons; was KatanaAttackEditor)
         AttackEditorOn = Config.Bind("Debug", "MeleeEditor", false, // (1.43.10: off by default, the user's wish)
             "Melee Editor: press End in game with the Katana, the Sabre, the Sword of Stalingrad or the Hook in her hands to change the poses of its moves with the mouse. P plays a move slowly, V switches to a free camera. Save (Ctrl+S) in the editor keeps them.");
-        // Flexible Finger Bones, built in (the user's wish, 2026-12-07; may go again once the game has finger bones).
-        // All hidden from the Mod Configurator (1.5.5, the user's wish); they stay in the settings file.
-        FingersOn = Config.Bind("Fingers", "Enabled", true, new ConfigDescription(
-            "Her gauntlet fingers get joints and close round what she holds (built-in Flexible Finger Bones). Off: her hands stay open, as the game made them. Stays off while the separate Flexible Finger Bones mod is installed.",
-            null, "Hidden"));
-        FingerCloseTime = Config.Bind("Fingers", "CloseTime", 0.15f, new ConfigDescription(
-            "Seconds her fingers take to close round a weapon or to open again.", new AcceptableValueRange<float>(0.02f, 1f), "Hidden"));
-        GunFingers = Amount("GunFingers", 0.45f, "Right hand on a gun's grip: how far the middle, ring and little fingers close.");
-        GunTrigger = Amount("GunTriggerFinger", 0.25f, "Right hand on a gun's grip: how far the index finger closes (it rests on the trigger).");
-        GunThumb = Amount("GunThumb", 0.5f, "Right hand on a gun's grip: how far the thumb closes.");
-        MeleeFingers = Amount("MeleeFingers", 0.6f, "Right hand on a sabre, knife or other melee weapon (not the Katana, see the Melee Editor): middle, ring and little fingers.");
-        MeleeIndex = Amount("MeleeIndexFinger", 0.6f, "Right hand on a melee weapon: the index finger.");
-        MeleeThumb = Amount("MeleeThumb", 0.6f, "Right hand on a melee weapon: the thumb.");
-        SupportFingers = Amount("SupportFingers", 0.4f, "Left hand on the front of a two-handed gun (or the magazine while reloading, or a two-handed sword's hilt): middle, ring and little fingers.");
-        SupportIndex = Amount("SupportIndexFinger", 0.4f, "Left hand on the front of a gun: the index finger.");
-        SupportThumb = Amount("SupportThumb", 0.4f, "Left hand on the front of a gun: the thumb.");
         Profile = Config.Bind("Debug", "Profile", false,
             "Write to the log every 5 seconds how much frame time each part of the mod takes (for tracking down frame drops).");
 
+        Fingers.Link();
         Patches.Apply();
         KatanaEditor.Load();
         try
@@ -293,10 +290,6 @@ public class Plugin : BasePlugin
 
         Log.LogInfo($"{Name} {Version} loaded - hold {BlockKey.Value} / {BlockKeyAlt.Value} with the sabre drawn to block.");
     }
-
-    private ConfigEntry<float> Amount(string key, float value, string what) =>
-        Config.Bind("Fingers", key, value, new ConfigDescription(what + " 0 = open (as the game made the hand), 1 = a tight fist.",
-            new AcceptableValueRange<float>(0f, 1f), "Hidden"));
 }
 
 /// <summary>A value that used to be a setting: fixed now, read the same way (.Value).</summary>

@@ -6,6 +6,8 @@ BepInEx mod for the game Peripeteia. Block and parry bullets, slash combos, a pi
 
 See [README.txt](README.txt) for the full guide, settings and changelog.
 
+Her finger poses need [Flexible Finger Bones](https://github.com/Skyki15/Peripeteia-Flexible-Finger-Bones) 1.0.0 or newer. Everything else works without it.
+
 ## Credits
 
 - Hook model: MAN_ticore (Creative Commons).

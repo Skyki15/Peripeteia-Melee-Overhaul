@@ -19,6 +19,7 @@
     <Reference Include="$(BepInExDir)\core\Il2CppInterop.Runtime.dll" Private="false" />
     <Reference Include="$(BepInExDir)\core\Il2CppInterop.Common.dll" Private="false" />
     <Reference Include="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\SemanticVersioning.dll" Private="false" />
     <!-- All generated game/Unity wrappers (Assembly-CSharp, UnityEngine.*, Il2CppSystem, ...) -->
     <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
   </ItemGroup>

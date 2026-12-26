@@ -451,8 +451,10 @@ internal static class Special
         int before = hs.HP;
         var hb = col.GetComponent<HitBox>() ?? col.GetComponentInParent<HitBox>();
         var dealer = Dealer();
+        bool sword = Now == Kind.Spin; // the Sword of Stalingrad's kills give energy back
         try
         {
+            if (sword) KillEnergy.Watch();
             if (Util.Alive(hb)) hb.dodmg(damage, dealer, false, false, false, true);
             else hs.TakeDMG(false, damage, dealer, false, false);
         }
@@ -461,6 +463,8 @@ internal static class Special
             Util.Warn("special-damage", e);
             return;
         }
+        finally { if (sword) KillEnergy.Stop(); }
+        if (sword) KillEnergy.PaySword();
         _hitCount++;
         bool killed = Util.Alive(hs) && hs.dead;
         if (killed) _killCount++;
@@ -537,7 +541,7 @@ internal static class Special
     // ------------------------------------------------------------------ bits
 
     /// <summary>Moves her; true when a wall took most of the step.</summary>
-    private static bool Push(CharacterController cc, Vector3 step)
+    internal static bool Push(CharacterController cc, Vector3 step)
     {
         var before = cc.transform.position;
         var flags = cc.Move(step);
@@ -553,7 +557,7 @@ internal static class Special
     /// After our level Move in the air (DodgeMod's KeepFall, as the hook's cord): the game reads the last Move's vertical
     /// speed, ours, at the start of its next update, so its fastest fall takes in its own move's speed.
     /// </summary>
-    private static void KeepFall(PlayerMovement pm, float gameVy)
+    internal static void KeepFall(PlayerMovement pm, float gameVy)
     {
         if (!pm.IsInAir || pm.LedgeGrab) return;
         if (gameVy < pm.attachedCCvelocity) pm.attachedCCvelocity = gameVy;
@@ -586,7 +590,7 @@ internal static class Special
     }
 
     /// <summary>Where she looks, along the ground.</summary>
-    private static Vector3 ViewForward(PlayerMovement pm)
+    internal static Vector3 ViewForward(PlayerMovement pm)
     {
         var cam = Util.Alive(Refs.Cam) ? Refs.Cam.AttachedCam : null;
         var fwd = Util.Alive(cam) ? cam.transform.forward : Util.Alive(pm) ? pm.transform.forward : Vector3.forward;
@@ -604,5 +608,5 @@ internal static class Special
 
     private static Vector3 Center(CharacterController cc) => cc.transform.position + cc.transform.rotation * cc.center;
 
-    private static Vector3 Flat(Vector3 v) => new(v.x, 0f, v.z);
+    internal static Vector3 Flat(Vector3 v) => new(v.x, 0f, v.z);
 }

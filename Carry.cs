@@ -37,6 +37,7 @@ internal static class Carry
     public static float Amount => _weight <= 0f ? 0f : Mathf.SmoothStep(0f, 1f, _weight);
 
     private const float EquipWindow = 0.3f;    // just equipped: straight into the carry, no blend
+    internal const float OutOfGuard = 0.42f;   // seconds: the block key let go, her arm down to her side (1.5.8)
     private const float ViewSettleTime = 0.6f; // third-person only: wait this long after a view switch
 
     private static float _weight;              // 0 = the game's pose, 1 = the carry
@@ -76,7 +77,7 @@ internal static class Carry
     private static bool _gameValid, _attached;
 
     // Camera view changes (only matter when the carry is third-person only).
-    private static bool _lastFirstPerson;
+    private static bool _lastFirstPerson, _viewOk;
     private static float _viewChangedAt = -10f;
 
     // Diagnostics.
@@ -99,6 +100,7 @@ internal static class Carry
         _checked = false;
         _attached = false;
         _gameValid = false;
+        Swing.EndOver();
     }
 
     /// <summary>
@@ -140,17 +142,24 @@ internal static class Carry
             _lastFirstPerson = fp;
             _viewChangedAt = Time.unscaledTime;
         }
-        bool viewOk = !Plugin.CarryThirdPersonOnly.Value || (!fp && Time.unscaledTime - _viewChangedAt >= ViewSettleTime);
+        _viewOk = !Plugin.CarryThirdPersonOnly.Value || (!fp && Time.unscaledTime - _viewChangedAt >= ViewSettleTime);
 
         bool blocking = Block.Blocking || HookCord.HandRaised; // the hook's cord raises her hand like the guard
         // The Katana: her arm hangs free only while it's in its sheath (its hidden sword in her hand, Iai); drawn, it's
         // held in both hands.
-        _want = Plugin.Enabled.Value && Plugin.CarryLow.Value && viewOk && !Block.IsSlashOnly(sabre) && !Block.IsKnife(sabre)
+        _want = Plugin.Enabled.Value && Plugin.CarryLow.Value && _viewOk && !Block.IsSlashOnly(sabre) && !Block.IsKnife(sabre)
                 && (!Block.IsKatana(sabre) || Iai.Sheathed) && !blocking && !Attacking(cp) && _hasGrip && Bones();
 
         if (_want && _drawnFor <= EquipWindow)
         {
             _weight = 1f; // just equipped: straight into her relaxed hand, no raised pose first
+            Swing.EndOver();
+        }
+        // (1.5.8) At once, and her arm goes over into it from where it was shown last, a move's end or the guard.
+        else if (_want && _weight < 1f && !Combo.Driving && Own(sabre)
+                 && Swing.GoOver(Combo.Down > 0f ? Combo.Down : OutOfGuard))
+        {
+            _weight = 1f;
         }
         else
         {
@@ -158,7 +167,12 @@ internal static class Carry
             _weight = Mathf.MoveTowards(_weight, _want ? 1f : 0f, dt / Mathf.Max(0.01f, time));
         }
         if (!_hasGrip) _weight = 0f;
-        if (Combo.Driving) _weight = 0f; // an attack starts from where the carry held the sabre (Combo takes it from there)
+        if (Combo.Driving) // an attack starts from where the carry held the sabre (Combo takes it from there)
+        {
+            _weight = 0f;
+            Swing.EndOver();
+        }
+        Swing.TickOver(dt);
         _fullFor = _weight >= 1f ? _fullFor + dt : 0f;
     }
 
@@ -168,10 +182,24 @@ internal static class Carry
     /// </summary>
     private static bool Attacking(CameraPivot cp)
     {
+        if (Combo.LetGo) return false; // (1.5.8: the move is over, whatever is left of the game's own)
         var s = Refs.Shooter;
         if (Util.Alive(s) && (s.isSwinging || s.meleeAttack || s.swingStrength > 0.06f)) return true;
         return cp.swingStrength > 0.08f || Combo.Busy; // between hits she lowers it (the next wind-up starts from there)
     }
+
+    /// <summary>The Sabre and the hook: carried in a hold of their own, her arm going over into it and out of it (Swing.GoOver).</summary>
+    private static bool Own(meleeWeapon m) => Block.IsSabre(m) || Block.IsHook(m);
+
+    /// <summary>(1.5.8) Her sword arm hangs (or is on its way down).</summary>
+    internal static bool Hangs => _weight >= 1f && Owned;
+
+    /// <summary>(1.5.8) The Sabre or the hook is out.</summary>
+    internal static bool Owned => _sabre is not null && Util.Alive(_sabre) && Own(_sabre);
+
+    /// <summary>(1.5.8) Let go of by the combo now, the sabre would go straight into the carry.</summary>
+    internal static bool Takes => Owned && _hasGrip && _viewOk
+                                  && Plugin.CarryLow.Value && !Block.Blocking && !HookCord.HandRaised && Swing.CanGoOver;
 
     /// <summary>The blade's direction in the weapon slot's own frame (from the remembered grip).</summary>
     public static bool BladeInSlot(out Vector3 axis)
@@ -269,20 +297,17 @@ internal static class Carry
             float twist = sab ? Combo.CarryTwist : hook ? Combo.HookCarryTwist : 0f;
             var gPlace = hook ? HookGripPlace : GripPlace;
             var gTurn = hook ? HookGripTurn : GripTurn;
-            if ((sab || hook) && (gPlace.sqrMagnitude > 0f || gTurn.sqrMagnitude > 0f || twist != 0f))
+            if (sab || hook)
             {
                 // (1.32.0: the blade twist first, round the sword's own length, then the turn in her hand.)
-                var sf = slotRot * Combo.SwordFrame;
                 var own = Quaternion.Euler(gTurn) * Quaternion.AngleAxis(twist, Vector3.up);
-                var turn = Quaternion.Slerp(Quaternion.identity, sf * own * Quaternion.Inverse(sf), w);
+                var sf = slotRot * Combo.SwordFrame;
+                var turn = sf * Quaternion.Slerp(Quaternion.identity, own, w) * Quaternion.Inverse(sf);
                 slotRot = turn * slotRot;
                 slotPos = _hand.position + turn * (slotPos - _hand.position) + slotRot * Combo.SwordFrame * (gPlace * w);
             }
             _slot.SetPositionAndRotation(slotPos, slotRot);
             _attached = true;
-            _carryPos = _slot.localPosition;
-            _carryRot = _slot.localRotation;
-            _carryFrame = Time.frameCount;
 
             _bend = Degrees(bend);
             _down = down;
@@ -293,6 +318,18 @@ internal static class Carry
                 Dump("carrying");
             }
         }
+        if (!bones || _sabre is null || !Util.Alive(_sabre) || !Util.Alive(_slot)) return;
+
+        // (1.5.8) What was shown before still in it, on her arm's way over into this hold.
+        bool goes = Own(_sabre);
+        if (goes && Swing.ArmOver(_slot, FloorY(out float ground) ? ground + 0.08f : float.MinValue)) _attached = true;
+        if (_weight > 0f && _attached)
+        {
+            _carryPos = _slot.localPosition;
+            _carryRot = _slot.localRotation;
+            _carryFrame = Time.frameCount;
+        }
+        if (goes) Swing.NoteShown(_slot);
     }
 
     // ------------------------------------------------------------------ the grip

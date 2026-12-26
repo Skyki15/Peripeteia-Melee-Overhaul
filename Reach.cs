@@ -50,7 +50,15 @@ internal static class Reach
         if (Util.Alive(_box) && _for == sabre.Pointer && Math.Abs(_length - WantLength(bayonet)) < 1e-4f
             && Math.Abs(_width - WantWidth(bayonet)) < 1e-4f)
         {
-            if (Util.Alive(_source) && _box.enabled != _source.enabled) _box.enabled = _source.enabled;
+            // The Sabre's stab (1.5.8) has the game's own blade: it would stick in a wall half a blade early.
+            bool stab = !bayonet && Attack.Stabbing;
+            if (stab != _plain)
+            {
+                _plain = stab;
+                if (Util.Alive(_rb)) _rb.collisionDetectionMode = stab ? _rbMode : CollisionDetectionMode.ContinuousSpeculative;
+            }
+            bool on = !stab && (!Util.Alive(_source) || _source.enabled);
+            if (_box.enabled != on) _box.enabled = on;
             if (bayonet && WatchFold())
             {
                 // It folded or unfolded and the tip is the other end: build it again that way round.
@@ -99,9 +107,11 @@ internal static class Reach
     // The sabre's physics body: continuous collision while it's in her hand (put back after).
     private static Rigidbody _rb;
     private static CollisionDetectionMode _rbMode;
+    private static bool _plain; // the added box is off and the body as the game has it, for the Sabre's stab
 
     public static void Remove()
     {
+        _plain = false;
         _bayT = null;
         _settled = false;
         Hide();

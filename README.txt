@@ -1,4 +1,4 @@
-Melee Overhaul 1.5.7 (Peripeteia)
+Melee Overhaul 1.5.8 (Peripeteia)
 ==================================
 
 Melee Overhaul reworks how the sabre, the Sword of Stalingrad and the SKS
@@ -19,11 +19,29 @@ Sabre
   blocked bullet costs a little energy; without energy left, bullets
   go through.
 - Perfect parry: press block just before a bullet hits and it flies back
-  to wherever your crosshair points, with 5x damage.
+  to wherever your crosshair points, with 5x damage. If it kills an
+  enemy, she gets energy back: 5 percent of the full bar, or 10 percent
+  for a headshot. With the Sabre, a second one within 1.2 seconds swings
+  back the other way, from high on her right to low on her left.
+  Against full auto only the first bullet of a burst can be parried:
+  press block before the enemy starts to fire. That bullet flies back,
+  but she doesn't swing; the swing is for guns that fire single shots.
 - Combo: attacks chain into fast slashes, left to right and right to left,
   with a light trail on the blade. You can attack while running.
+- Stab (right click), as long as no pistol is in her left hand (then
+  right click fires the pistol): hold right click and she stands low with
+  both hands on the hilt, the blade pointing ahead. Let go and she lunges
+  with both arms stretched out: up to twice the damage after a second.
+  The stab carries her forward, in mid-air too: 3 metres for a tap, 8
+  metres fully charged (as far as the Katana's dash cut), less when the
+  blade hits something. Held for 0.7 seconds or longer it also
+  does 5 times the damage from behind, runs enemies through and sticks in
+  a wall: you can stand on the sabre, pick it up again and jump on (the
+  "sword hop"). To always have the stab, switch PistolInLeftHand off (see
+  SETTINGS).
 - Carry: the sabre is held one-handed and carried low. When you're not
-  blocking or attacking, her sword arm hangs and swings naturally.
+  blocking or attacking, her sword arm hangs and swings naturally. After
+  an attack, a parry or a block it goes straight back down to her side.
 - Dual wield: the last pistol you held goes into her left hand.
   - Right click fires it, also while running. It has the gun's full
     recoil: the view kicks up as with the gun in her right hand, and
@@ -102,9 +120,11 @@ Katana (a new weapon)
 - The block key draws it at once into a hanging guard: both hands up by
   the right side of her head, the blade slanting down across in front of
   her to the left. It deflects bullets with ricochets like the sabre, and
-  its perfect parry window is 0.25 s, the same as the sabre's. Let
-  go of the block key and she lowers it, holds it ready for 2 seconds,
-  then puts it away. Attack from the guard and she cuts straight from it.
+  its perfect parry window is 0.25 s, the same as the sabre's; a kill
+  with it gives energy back too. Parry again within 1.2 seconds and she
+  swings back the other way. Let go of the block key and she lowers it,
+  holds it ready for 2 seconds, then puts it away. Attack from the guard
+  and she cuts straight from it.
 - No pistol in the left hand: both hands are for the sword.
 - Sounds of its own: drawing it, its cuts and putting it back in the
   sheath. (WAV files named draw.wav, slash1.wav, slash2.wav ... and
@@ -129,6 +149,8 @@ Sword of Stalingrad
   once, 50 damage. Hold right click (or keep pressing it) and she
   keeps spinning, about 3 metres further each turn, toward where you
   look. Only on the ground.
+- Every enemy she kills with it gives her 3 percent of her full energy
+  bar back: slashes, spin cut and jump attack.
 - Its own swing sounds.
 - It can block like the sabre (blocked bullets ricochet too), but has no
   perfect parry.
@@ -165,6 +187,9 @@ REQUIREMENTS
       BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip
   from https://builds.bepinex.dev/projects/bepinex_be
   BepInEx 5 and the "Unity.Mono" versions do NOT work: the game is IL2CPP.
+- Recommended: Flexible Finger Bones 1.0.0 or newer, a mod of its own. It
+  closes her fingers round the weapons. Without it everything else works,
+  but her hands stay open, as the game made them.
 
 
 INSTALLATION
@@ -183,7 +208,7 @@ INSTALLATION
        Peripeteia\BepInEx\plugins\MeleeOverhaul\MeleeOverhaul.dll
    (the sounds and the Hook's and Katana's models are built into the DLL).
 5. Start the game. The console (and BepInEx\LogOutput.log) now shows
-       Melee Overhaul 1.5.6 loaded
+       Melee Overhaul 1.5.8 loaded
 
 Steam Deck / Linux (Proton): BepInEx only loads with this in the game's
 launch options (Steam > right-click Peripeteia > Properties > General >
@@ -217,10 +242,21 @@ button on the main menu and in the Esc menu) and can be changed in-game.
                 are not in her hands. Off: only the game's own holstered
                 weapons are left. The Katana's sheath still shows while
                 the Katana is equipped. Default on.
+- ParryKillEnergyBody
+                (This and the next five: only in the settings file, not
+                in the menu.) What she gets back for killing an enemy
+                with a perfect parry: 1 to 10 percent of her full energy
+                bar.
+                Default 5.
+- ParryKillEnergyHead
+                The same for a headshot. Default 10.
+- StalingradKillEnergy
+                What she gets back for each enemy she kills with the
+                Sword of Stalingrad: 1 to 10 percent of her full energy
+                bar. Default 3.
 - BlockUsesEnergy
-                (This and the next two: only in the settings file, not
-                in the menu.) Blocking bullets costs energy. Without
-                enough energy left, bullets go through her guard.
+                Blocking bullets costs energy. Without enough energy
+                left, bullets go through her guard.
                 Default on.
 - BlockEnergySabreKatana
                 What each bullet blocked with the Sabre or the Katana
@@ -233,7 +269,8 @@ button on the main menu and in the Esc menu) and can be changed in-game.
 - PistolInLeftHand
                 The last pistol she held goes into her left hand when
                 she draws the sabre or the Hook. Off: her left hand
-                stays empty. Default on.
+                stays empty, and right click is always the sabre's
+                stab. Default on.
 
 [Hook]
 - ChargeCircle  While the Hook charges, the reload circle in the middle
@@ -260,7 +297,8 @@ button on the main menu and in the Esc menu) and can be changed in-game.
                 Press End in game with the Katana in her hands to change
                 its poses with the mouse: the four attacks, putting it
                 back in the sheath, the dash cut (right click), the
-                guard (block key; G picks it), how she holds it ready,
+                guard (block key; G picks it), the two swings after a
+                perfect parry (H and J pick them), how she holds it ready,
                 where both hands grip the hilt (with the
                 elbows and each finger), and where her hands go while it
                 is sheathed (the same), and where the sheath sits on her
@@ -277,8 +315,13 @@ button on the main menu and in the Esc menu) and can be changed in-game.
                 settings file or the Mod Configurator's menu.
                 With the Sabre in her hands, End opens it on the Sabre
                 instead: its two slashes, the swing after a perfect
-                parry, the guard and how it hangs in her hand (Shift+1-5
-                picks which), each with both hands' fingers. Saved to
+                parry, the guard, how it hangs in her hand and at her
+                hip, the stab, and the follow-up parry (Shift+1-8 picks
+                which), with both hands' fingers. The stab (only while
+                no pistol is in her left hand) has two poses, its stance
+                and its lunge. The follow-up parry has a fifth pose, Way
+                back: she swings round past it into her guard.
+                Saved to
                 community.peripeteia.meleeoverhaul.sabre-poses.txt.
                 The same with the Sword of Stalingrad (its two slashes,
                 the jump attack, the spin cut, the guard; saved to
@@ -286,21 +329,9 @@ button on the main menu and in the Esc menu) and can be changed in-game.
                 slashes and its fingers at rest; ...hook-poses.txt).
 - Profile       Write timing measurements to the log. Default off.
 
-[Fingers] (Flexible Finger Bones, now built in)
-(Only in the settings file, not in the Mod Configurator's menu.)
-- Enabled       Her gauntlet fingers get joints and close round what she
-                holds. Default on. Stays off while the separate Flexible
-                Finger Bones mod is installed: remove that one.
-- CloseTime     Seconds the fingers take to close or open. Default 0.15.
-- GunFingers, GunTriggerFinger, GunThumb
-                Right hand on a gun. Defaults 0.45, 0.25, 0.5.
-- MeleeFingers, MeleeIndexFinger, MeleeThumb
-                Right hand on a sabre, knife and so on (the Katana's are
-                set in the Melee Editor). Defaults 0.6.
-- SupportFingers, SupportIndexFinger, SupportThumb
-                Left hand on the front of a gun or on a two-handed
-                sword's hilt. Defaults 0.4.
-                (0 = open, as the game made the hand, 1 = a tight fist.)
+Her fingers: they are a mod of their own now, Flexible Finger Bones (see
+REQUIREMENTS), with its own settings file. The [Fingers] settings that may
+still be in this mod's file do nothing any more.
 
 The mod also writes community.peripeteia.meleeoverhaul.grips.txt to the
 config folder: how the sabre sits in her hand, measured the first time you
@@ -325,6 +356,46 @@ save is left out when that save is loaded without the mod.
 
 CHANGELOG
 ---------
+1.5.8  Her fingers need the mod Flexible Finger Bones now. It was built
+       in before; other mods use it too, so it is a mod of its own again.
+       Without it everything else works, but her hands stay open.
+       The Sabre's stab from the original game is back: hold and let go
+       of right click while no pistol is in her left hand. Charged up it
+       sticks in walls again. New: a two-handed stance while you hold
+       it, a long lunge when you let go, and a dash with the stab, up
+       to 8 metres, in mid-air too. The Melee Editor can change its
+       poses and its timing (Shift+7).
+       Also new: killing an enemy with a perfect parry (Sabre or Katana)
+       gives energy back, 5 percent, or 10 percent for a headshot. Every
+       kill with the Sword of Stalingrad gives 3 percent.
+       The Sabre's and the Katana's perfect parry have a follow-up:
+       parry again within 1.2 seconds and she swings back from right to
+       left. The Melee Editor can change it (Sabre: Shift+8), and now
+       both of the Katana's parries too (H and J).
+       The Sabre's first perfect parry is half again as fast and turns
+       her further to the right, and the blade no longer turns over at
+       the end of the swing.
+       Against full auto only the first bullet of a burst can be a
+       perfect parry, and it flies back without the parry's swing.
+       After a cut, a stab, a parry or a block she lowers the Sabre
+       straight to her side now. She used to hold it up in front of her
+       first. The same with the Hook after its slashes.
+       Fixed: the Sabre flipped over in her hand when she raised or
+       lowered her guard. It also jumped when she blocked in the middle
+       of an attack, when she parried or attacked right after pressing
+       or letting go of block, and at the end of a perfect parry.
+       Fixed: attacking during a perfect parry's swing did hit, but the
+       cut wasn't shown (Sabre and Katana). The Katana also jumped when
+       block was let go at the end of that swing.
+       Fixed: at the end of a cut her forearm snapped over in a single
+       frame, easy to see in first person (every melee weapon).
+       Fixed: the Sword of Stalingrad flipped over in her hands between
+       two slashes when the second click came while she was still
+       bringing the sword back.
+       Fixed: the Sword of Stalingrad jumped around, even out of her
+       hand, when she blocked in the middle of a slash. It goes over into
+       her guard smoothly now, and a slash clicked as the guard comes
+       down starts from there.
 1.5.7  New setting WeaponsOnBody: switch it off and the mod no longer
        shows the melee weapons at her hip and on her back while they are
        put away.

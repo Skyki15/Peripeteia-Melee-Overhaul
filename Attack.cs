@@ -4,7 +4,7 @@ using UnityEngine;
 namespace MeleeOverhaul;
 
 /// <summary>
-/// Sabre attacks without the game's hold-to-charge and without the right-click stab.
+/// Sabre attacks without the game's hold-to-charge; the right-click stab is the Sabre's alone (1.5.8).
 ///
 /// The game: while attack (left or right button) is held, PlayerShootScript.FixedUpdate raises swingStrength from
 /// its rest value 0.05 toward 1; releasing it (Update, Keybind.justNowUp) starts the swing with
@@ -14,7 +14,10 @@ namespace MeleeOverhaul;
 /// Here, while the sabre is drawn, the game never sees either button held. A left click shows to the game as a
 /// release on that same frame, with swingStrength set to ClickStrength just before, so the swing starts at once at
 /// a fixed strength. A click while a hit is still playing is kept and starts the next hit as soon as the game
-/// allows (so a combo can be clicked in rhythm). The right button is hidden from the game.
+/// allows (so a combo can be clicked in rhythm). The right button is hidden from the game, but for the Sabre without a
+/// pistol in the left hand (1.5.8, a player's wish): there it's the game's own stab again, held to charge and let go to
+/// stab. Charged up it runs an enemy through and sticks in a wall (she can stand on it and take it back: the "sword
+/// hop"). Its damage, hitbox and motion are the game's; it carries her forward (StabDash).
 /// </summary>
 internal static class Attack
 {
@@ -32,6 +35,55 @@ internal static class Attack
 
     public static bool ClickMode => Plugin.Enabled.Value && !Plugin.ChargedAttacks.Value;
     private static bool NoStab => Plugin.Enabled.Value && !Plugin.RightClickStab.Value;
+
+    // The Sabre's own stab: what the game is shown of the right button this frame.
+    private static int _stabFrame = -10;
+    private static bool _stabHeld, _stabDown, _stabUp;
+    private static float _stabCharge; // the game's swingStrength while the button was last held
+
+    /// <summary>The Sabre's stab is charging: the game sees the right button held.</summary>
+    public static bool StabHeld => _stabHeld && Time.frameCount - _stabFrame <= 2;
+
+    /// <summary>The Sabre's stab is charging, let go or playing (until she has recovered from it).</summary>
+    public static bool Stabbing
+    {
+        get
+        {
+            if (!ClickMode || !Plugin.SabreStab.Value) return false;
+            if (StabHeld || (_stabUp && _stabFrame == Time.frameCount)) return true;
+            var s = Refs.Shooter;
+            return Util.Alive(s) && s.meleeAttack && s.stab && Block.IsRealSabre(Block.DrawnSabre());
+        }
+    }
+
+    /// <summary>
+    /// Once per frame: the right button as the game sees it with the Sabre. A cut that is playing or waiting comes
+    /// first (the button still held then starts the stab's charge), and a release only counts if the game saw the hold.
+    /// </summary>
+    private static void StabTick(PlayerShootScript s, Keybind rmb)
+    {
+        int frame = Time.frameCount;
+        if (_stabFrame == frame) return;
+        bool fresh = frame - _stabFrame <= 2;
+        _stabFrame = frame;
+        bool down, up;
+        Reading = true;
+        try
+        {
+            down = rmb.down();
+            up = rmb.justNowUp();
+        }
+        catch { down = up = false; }
+        finally { Reading = false; }
+
+        bool cut = !s.stab && (s.meleeAttack || Combo.InAttack);
+        bool charging = _stabHeld && fresh;
+        _stabHeld = down && !s.meleeAttack && !Block.Blocking && (charging || (!cut && !_queued));
+        _stabDown = _stabHeld && !charging;
+        _stabUp = charging && up && !down;
+        if (_stabDown) _stabCharge = 0.05f;
+        else if (_stabHeld) _stabCharge = Mathf.Clamp(s.swingStrength, 0.05f, 1f);
+    }
 
     /// <summary>A click is waiting for the next hit (the combo flows toward that hit while recovering).</summary>
     public static bool Queued => _queued;
@@ -112,6 +164,16 @@ internal static class Attack
                 result = BlockKey(kind);
                 return true;
             }
+            // (Dual.HideBind has the button first while the left hand holds a pistol.)
+            if (ClickMode && Plugin.SabreStab.Value && Block.IsRealSabre(Block.DrawnSabre()))
+            {
+                StabTick(s, bind);
+                // A physics step in the frame of the release drops the charge back to 0.05 before the game reads it
+                // here (at 60 frames a second nearly always): the stab gets what was charged.
+                if (kind == Kind.JustUp && _stabUp) s.swingStrength = Math.Max(s.swingStrength, _stabCharge);
+                result = kind == Kind.Down ? _stabHeld : kind == Kind.JustDown ? _stabDown : _stabUp;
+                return true;
+            }
             return NoStab; // hidden: no stab, no stab-throw
         }
         if (!ClickMode) return false;
@@ -163,6 +225,7 @@ internal static class Attack
         }
         catch { pressed = false; }
         finally { Reading = false; }
+        if (StabHeld) pressed = false; // the Sabre's stab is charging: no cut in between
         // The Katana (the user's wish, 2026-12-06): holding the button keeps her cutting. It counts as a new click as
         // soon as the last one has started its cut (so the next cut follows as soon as the game allows).
         if (!pressed && !_queued && _fireHeld && Block.KatanaInHand) pressed = true;
@@ -202,6 +265,8 @@ internal static class Attack
     public static void Reset()
     {
         _queued = _ready = _extra = false;
+        _stabHeld = _stabDown = _stabUp = false;
+        StabDash.Reset();
         _sentAt = -1f;
     }
 }

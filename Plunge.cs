@@ -212,7 +212,7 @@ internal static class Plunge
     }
 
     /// <summary>The first ground below <paramref name="from"/> that isn't part of her.</summary>
-    private static bool Ground(PlayerMovement pm, Vector3 from, float reach, out RaycastHit best)
+    internal static bool Ground(PlayerMovement pm, Vector3 from, float reach, out RaycastHit best)
     {
         best = default;
         int mask = pm.jumpLayers.value != 0 ? pm.jumpLayers.value : Physics.DefaultRaycastLayers;

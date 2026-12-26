@@ -520,7 +520,8 @@ internal static class HookCord
         return RayOnto(col, tip + Vector3.up * 0.3f, Vector3.down, 0.6f, out best);
     }
 
-    private static bool RayOnto(Collider col, Vector3 from, Vector3 way, float reach, out RaycastHit best)
+    /// <summary>The nearest place on <paramref name="col"/> along a ray.</summary>
+    internal static bool RayOnto(Collider col, Vector3 from, Vector3 way, float reach, out RaycastHit best)
     {
         best = default;
         var hits = Physics.RaycastAll(from, way, reach, ~0, QueryTriggerInteraction.Ignore);

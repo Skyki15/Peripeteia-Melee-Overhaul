@@ -211,9 +211,15 @@ internal static class KatanaEditor
                 {
                     sb.AppendLine("# Melee Overhaul: the Sabre's slashes, perfect-parry swing, guard and carry. Made with the Melee Editor in game (End with the Sabre in her hands).");
                     sb.AppendLine("# sabre1 = slash left to right, sabre2 = slash right to left: wind = the wind-up, start, middle, end = the cut.");
-                    sb.AppendLine("# sabreparry = the swing after a perfect parry: contact, sweep, out, settle (the Katana keeps the mod's own). contact.fromguard = 1: its contact is the guard's pose (sabreguard; its contact lines only show it), 0: its own (its contact lines).");
+                    sb.AppendLine("# sabreparry = the swing after a perfect parry: contact, sweep, out, settle. contact.fromguard = 1: its contact is the guard's pose (sabreguard; its contact lines only show it), 0: its own (its contact lines).");
+                    sb.AppendLine("# sabreparry2 = the follow-up, the swing back after a second perfect parry within 1.2 seconds: contact, sweep, out, settle, back = on the way back to her guard.");
                     sb.AppendLine("# settletime = after a slash's cut she holds its end pose this many seconds, then goes back to her usual hold in this many (the whole slash's).");
                     sb.AppendLine("# sabrehip: place = metres from her hips bone to its hilt end (X right, Y up, Z forward); turn = degrees: X tilts it down, Y swings it out, Z round its length.");
+                    sb.AppendLine("# sabrestab = the stab (right click, her left hand empty): stance = while the button is held, lunge = when it's let go (the same in third and in first person).");
+                    sb.AppendLine("#   its hand = metres to her right hand from the middle between her shoulders (first person shows it higher up in the picture); bladeturn = degrees the blade is turned from pointing at the middle of the view (X down, Y to her right, Z round its length).");
+                    sb.AppendLine("#   lfoot / rfoot = metres that foot stands from under her hips (to her right, forward; the third number isn't used); feetturn = degrees the right / left foot is turned out; elbows = degrees the right / left elbow is swung out and up.");
+                    sb.AppendLine("#   infists = degrees the blade is tipped toward her knuckles in both fists; inhand / inhandturn = the sabre in her right hand, lplace / lturn = her left hand on the hilt, moved (metres) and turned (degrees).");
+                    sb.AppendLine("#   times (on its first pose) = seconds into the stance, the lunge held, and back to her usual hold.");
                 }
                 sb.AppendLine("# hand = metres from her right shoulder to her right hand, in her turned chest (X to her right, Y up, Z forward).");
                 sb.AppendLine("# blade = which way the blade points, in her view (X to her right, Y up, Z forward; made length 1).");
@@ -238,11 +244,12 @@ internal static class KatanaEditor
             }
             else if (_attack)
             {
-                sb.AppendLine("# Melee Overhaul: the Katana's attacks, putting it away, its dash cut (right click), its ready hold, the hands' grip and the sheathed idle. Made with the Melee Editor in game.");
+                sb.AppendLine("# Melee Overhaul: the Katana's attacks, putting it away, its dash cut (right click), its guard and perfect-parry swings, its ready hold, the hands' grip and the sheathed idle. Made with the Melee Editor in game.");
                 sb.AppendLine("# attack1 = the rising cut, attack2 = the diagonal cut down, attack3 = flat left to right, attack4 = flat right to left.");
                 sb.AppendLine("# sheathe: side = the blade swung round to her left side; swing, over = on the way to the sheath; sheath = her body as her hand reaches the sheath (hand and blade there aren't used).");
                 sb.AppendLine("# dash: stance, start, middle, end of the cut, settle = where it settles while held.");
                 sb.AppendLine("# guard.raised = the guard (block key): hand, blade, body, weight and the other lines as an attack pose's (edgetwist 0 = the mod's guard).");
+                sb.AppendLine("# parry = the swing after a perfect parry: contact, sweep, out, settle; parry2 = the follow-up, the swing back after a second one within 1.2 seconds: contact, sweep, out, settle, back = on the way back to the guard.");
                 sb.AppendLine("# wind = the wind-up (attack1's with the sword already out); start, middle, end = the cut (attack1's also out of the sheath).");
                 sb.AppendLine("# hand = metres from her right shoulder to her right hand, in her turned chest (X to her right, Y up, Z forward).");
                 sb.AppendLine("# blade = which way the blade points, from her body, level (X to her right, Y up, Z forward; made length 1).");
@@ -431,7 +438,7 @@ internal static class KatanaEditor
         {
             // (1.26.0) The Sabre editor: the Sabre's own moves (1.29.0: the Stalingrad's, the hook's).
             _mode = MAttack;
-            if (KatanaMoves.WeaponOf(_atk) != other) _atk = KatanaMoves.MovesOf(other)[0];
+            if (KatanaMoves.WeaponOf(_atk) != other || (_atk == Combo.SabreStab && Dual.Active)) _atk = KatanaMoves.MovesOf(other)[0];
         }
         else if (AttackOn && Block.KatanaInHand)
         {
@@ -582,6 +589,8 @@ internal static class KatanaEditor
                     else PickKey(i);
                 }
             if (!Other && Input.GetKeyDown(KeyCode.G)) PickAttack(KatanaMoves.Guard); // (1.43.0: the guard)
+            if (!Other && Input.GetKeyDown(KeyCode.H)) PickAttack(KatanaMoves.Parry); // (1.5.8: its parry swings)
+            if (!Other && Input.GetKeyDown(KeyCode.J)) PickAttack(KatanaMoves.Parry2);
             if (Input.GetKeyDown(KeyCode.P)) Play();
         }
         if (!Ctrl && Input.GetKeyDown(KeyCode.V)) Flash(Shift ? FreeView.Reset() : FreeView.Toggle());
@@ -651,6 +660,11 @@ internal static class KatanaEditor
         if (a < KatanaMoves.SabreFirst && a != KatanaMoves.Stowed && !Block.KatanaInHand)
         {
             Flash("That one needs the Katana in her hands (equip it first). Without it: Not equipped (Shift+0).");
+            return;
+        }
+        if (a == Combo.SabreStab && Dual.Active) // (1.5.8: there's no stab then)
+        {
+            Flash("The stab needs both hands: she has a pistol in her left one now.");
             return;
         }
         _atk = a;
@@ -857,6 +871,7 @@ internal static class KatanaEditor
             switch (kind)
             {
                 case KatanaMoves.Kind.Hand:
+                case KatanaMoves.Kind.StabHand:
                 case KatanaMoves.Kind.Slide:
                 case KatanaMoves.Kind.Place:
                 case KatanaMoves.Kind.PoseLPlace:
@@ -872,7 +887,7 @@ internal static class KatanaEditor
                 {
                     var frame = kind is KatanaMoves.Kind.GuardPlace or KatanaMoves.Kind.HoldPlace ? SlotParentFrame()
                               : kind == KatanaMoves.Kind.CarryPlace ? SwordWorldFrame()
-                              : kind == KatanaMoves.Kind.Hand ? Combo.EditHandFrame(_atk, _key)
+                              : kind is KatanaMoves.Kind.Hand or KatanaMoves.Kind.StabHand ? Combo.EditHandFrame(_atk, _key)
                               : kind is KatanaMoves.Kind.Slide or KatanaMoves.Kind.PoseLPlace or KatanaMoves.Kind.GuardRSlide or KatanaMoves.Kind.GuardLSlide ? SwordWorldFrame()
                               : kind == KatanaMoves.Kind.PoseLSheath ? Sheath.WorldRotation : BodyWorldFrame();
                     if (frame is null) return;
@@ -890,6 +905,39 @@ internal static class KatanaEditor
                     v = Quaternion.AngleAxis(amount * TurnStep * mult, axis.normalized) * v;
                     break;
                 }
+                case KatanaMoves.Kind.StabAim: // (1.5.8, as the ready hold's) left drag: the tip follows the mouse, right drag: round its length
+                {
+                    var frame = Combo.StabAimFrame(_key);
+                    if (frame is null) return;
+                    var q = Quaternion.Euler(v);
+                    var blade = q * Vector3.forward;
+                    Quaternion turn;
+                    if (button == 0)
+                    {
+                        var axis = Vector3.Cross(blade, Quaternion.Inverse(frame.Value) * world);
+                        if (axis.sqrMagnitude < 1e-8f) return;
+                        turn = Quaternion.AngleAxis(Mathf.Sqrt(dx * dx + dy * dy) * TurnStep * mult, axis.normalized);
+                    }
+                    else turn = Quaternion.AngleAxis(dx * TurnStep * mult, blade);
+                    var e = (turn * q).eulerAngles;
+                    v = new Vector3(Wrap(e.x), Wrap(e.y), Wrap(e.z));
+                    break;
+                }
+                case KatanaMoves.Kind.StabFootL: // over the ground: left-right on the screen, up = away from you
+                case KatanaMoves.Kind.StabFootR:
+                {
+                    var frame = Combo.StabGroundFrame();
+                    if (frame is null) return;
+                    Vector3 side = cam.right, away = Math.Abs(cam.forward.y) < 0.95f ? cam.forward : cam.up;
+                    side.y = away.y = 0f;
+                    var step = Quaternion.Inverse(frame.Value) * (side.normalized * dx + away.normalized * -dy) * (MoveStep * mult);
+                    v += new Vector3(step.x, step.z, 0f);
+                    break;
+                }
+                case KatanaMoves.Kind.StabTimes: // left drag: into the stance, right drag: the lunge held (right or up = longer)
+                    if (button == 0) v.x += (dx - dy) * 0.005f * mult;
+                    else v.y += (dx - dy) * 0.005f * mult;
+                    break;
                 case KatanaMoves.Kind.Body:
                     if (button != 0) return;
                     v.x += dx * TurnStep * mult;
@@ -915,6 +963,7 @@ internal static class KatanaEditor
                     break;
                 case KatanaMoves.Kind.Elbow: // drag right or up: out and up
                 case KatanaMoves.Kind.PoseTwist: // drag right or up: clockwise seen from the hilt
+                case KatanaMoves.Kind.StabTilt: // drag right or up: toward her knuckles
                     v.x += (dx - dy) * TurnStep * mult;
                     break;
                 case KatanaMoves.Kind.PoseSheathTurn:
@@ -929,6 +978,7 @@ internal static class KatanaEditor
                     break;
                 case KatanaMoves.Kind.PoseElbows: // left drag: the right arm's, right drag: the left arm's
                 case KatanaMoves.Kind.PoseRolls:
+                case KatanaMoves.Kind.StabFeetOut: // (and the feet's)
                     if (button == 0) v.x += (dx - dy) * TurnStep * mult;
                     else v.y += (dx - dy) * TurnStep * mult;
                     break;
@@ -1392,15 +1442,18 @@ internal static class KatanaEditor
             int keys = KeyCount;
             for (int line = 0; line < (Other ? 1 : 2); line++)
             {
-                // (1.43.0: the Katana's guard on the first line, after the dash cut)
+                // (1.43.0: the Katana's guard on the first line, after the dash cut; 1.5.8: its parries on the second, before the holds)
                 var list = Other ? KatanaMoves.MovesOf(Wpn) : line == 0 ? KatanaMoves.KatanaAttackLine : KatanaMoves.KatanaHoldLine;
                 int count = list.Length;
-                float bw = (W - 2f * Pad - 4f * (count - 1)) / count;
+                var texts = new string[count];
+                for (int i = 0; i < count; i++) texts[i] = (line == 1 && list[i] < KatanaMoves.KatanaCount ? $"{(list[i] + 1) % 10} " : "") + KatanaMoves.Names[list[i]];
+                var widths = Widths(texts, W - 2f * Pad - 4f * (count - 1));
+                float bx = X0 + Pad;
                 for (int i = 0; i < count; i++)
                 {
                     int a0 = list[i];
-                    Button(new Rect(X0 + Pad + i * (bw + 4f), y, bw, 24f), $"{(line == 1 ? $"{(a0 + 1) % 10} " : "")}{KatanaMoves.Names[a0]}",
-                        () => PickAttack(a0), a0 == _atk);
+                    Button(new Rect(bx, y, widths[i], 24f), texts[i], () => PickAttack(a0), a0 == _atk);
+                    bx += widths[i] + 4f;
                 }
                 y += 28f;
             }
@@ -1433,7 +1486,7 @@ internal static class KatanaEditor
         y += 22f;
 
         GUI.Label(new Rect(X0 + Pad, y, W - 2f * Pad, _attack ? HelpH + 42f : HelpH), _attack
-            ? (Other ? $"1-4 or Tab = pose, Shift+1-{KatanaMoves.MovesOf(Wpn).Length} = move" : "1-5 or Tab = pose, Shift+1-9, Shift+0, G (guard) = move") + ", P = play it slowly. V = free camera (middle drag turns, " +
+            ? (Other ? $"1-{Math.Max(4, KeyCount)} or Tab = pose, Shift+1-{KatanaMoves.MovesOf(Wpn).Length} = move" : "1-5 or Tab = pose, Shift+1-9, Shift+0, G (guard), H, J (parries) = move") + ", P = play it slowly. V = free camera (middle drag turns, " +
               "Shift+middle slides, wheel zooms, WASD/QE fly). Drag in the view: left button = move her hand on the screen / " +
               "the blade's tip follows the mouse / turn (left-right) and lean (up-down); right button = toward-away. " +
               "Shift x10, Alt x50, Ctrl x0.1. Click X/Y/Z to change one number; click it again or Enter to type. " +
@@ -1446,6 +1499,39 @@ internal static class KatanaEditor
               "right button = toward-away / turn it round its length. Shift x10, Alt x50, Ctrl x0.1. Click X/Y/Z to change " +
               "one number (drag up/down or +/-); click it again or Enter to type. Up/Down = line, R = reset line.", Ui.Help);
     }
+
+    /// <summary>
+    /// The widths of a line of buttons, together <paramref name="room"/>: all the same, or, when a text wouldn't fit then,
+    /// by their texts (1.5.8: the Sabre has eight moves now). (GUIStyle.CalcSize may be stripped: the letters' own widths.)
+    /// </summary>
+    private static float[] Widths(string[] texts, float room)
+    {
+        var w = new float[texts.Length];
+        float even = room / w.Length, sum = 0f, most = 0f;
+        for (int i = 0; i < w.Length; i++)
+        {
+            w[i] = 2f; // (the edges)
+            foreach (char c in texts[i]) w[i] += 11f * LetterWidth(c);
+            sum += w[i];
+            most = Math.Max(most, w[i]);
+        }
+        for (int i = 0; i < w.Length; i++) w[i] = most + 4f <= even ? even : w[i] + (room - sum) / w.Length;
+        return w;
+    }
+
+    /// <summary>A bold Arial letter's width (1 = the letters' size).</summary>
+    private static float LetterWidth(char c) => c switch
+    {
+        ' ' or '.' or ',' or 'i' or 'j' or 'l' or 'I' => 0.278f,
+        'f' or 't' or '-' or '(' or ')' => 0.333f,
+        'r' => 0.389f,
+        'b' or 'd' or 'g' or 'h' or 'n' or 'o' or 'p' or 'q' or 'u' or 'L' or 'F' or 'T' or 'Z' => 0.611f,
+        'E' or 'P' or 'S' or 'V' or 'X' or 'Y' => 0.667f,
+        'w' or 'G' or 'O' or 'Q' => 0.778f,
+        'm' or 'M' or 'W' => 0.889f,
+        >= 'A' and <= 'Z' => 0.722f,
+        _ => 0.57f,
+    };
 
     private static void DrawRow(int idx, Rect rect)
     {
@@ -1534,13 +1620,15 @@ internal static class KatanaEditor
         {
             title = "Turn, lean (degrees)";
             now = "X turns her chest to the right, Y leans her forward";
-            help = "Left drag: left-right turns her, up-down leans her.";
+            help = "Left drag: left-right turns her, up-down leans her." +
+                   (_atk == Combo.SabreStab ? " In first person she turns and leans less." : "");
         }
         else if (_attack)
         {
             title = "Weight (metres her hips move)";
             now = "X forward, Y down, Z to her right";
-            help = "Left drag moves her hips to the side and down, right drag forward or back. Her feet stay put.";
+            help = "Left drag moves her hips to the side and down, right drag forward or back. Her feet stay put." +
+                   (_atk == Combo.SabreStab ? " In first person she goes less far forward." : "");
         }
         else if (_hold && _sel == KPlace)
         {
@@ -1620,10 +1708,47 @@ internal static class KatanaEditor
                 help = "On top of the Grip's turn, blended through the move. Left drag: up-down and left-right; right " +
                        "drag turns it round the other way.";
                 break;
+            case KatanaMoves.Kind.StabHand:
+                title = "Hand place (metres from between her shoulders)";
+                now = "her right hand: X to her right, Y up, Z forward";
+                help = "The left one goes along, just under it. Left drag moves it on the screen, right drag toward or away " +
+                       "from you. In first person it's shown higher up.";
+                break;
+            case KatanaMoves.Kind.StabAim:
+                title = "Blade turn (degrees from pointing at the crosshair)";
+                now = "X tip down, Y tip to her right, Z round its length";
+                help = "0, 0, 0 = straight at what she looks at, the edge down. Left drag: the tip follows the mouse. Right " +
+                       "drag turns it round its length.";
+                break;
+            case KatanaMoves.Kind.StabFootL:
+            case KatanaMoves.Kind.StabFootR:
+                title = (kind == KatanaMoves.Kind.StabFootL ? "Left" : "Right") + " foot (metres from under her hips)";
+                now = "X to her right (minus = left), Y forward (minus = back)";
+                help = "Where that foot stands. Left drag moves it over the ground: left-right on the screen, up = away from " +
+                       "you. The free camera (V) shows her feet.";
+                break;
+            case KatanaMoves.Kind.StabFeetOut:
+                title = "Feet turned out (degrees, X right foot, Y left)";
+                now = "0 = straight ahead, + = the toes outward";
+                help = "Left drag: the right foot; right drag: the left foot (drag right or up for out). Her knees go along.";
+                break;
+            case KatanaMoves.Kind.StabTilt:
+                title = "Blade in her fists (degrees, both hands)";
+                now = "0 = straight up out of them, + = tipped toward her knuckles";
+                help = "The blade keeps pointing where it does, her wrists bend: more with her arms stretched out. Drag right " +
+                       "or up for +.";
+                break;
+            case KatanaMoves.Kind.StabTimes:
+                title = "Times (seconds, the whole stab)";
+                now = "X = into the stance, Y = the lunge held, Z = back to her usual hold";
+                help = "The lunge itself takes 0.2, the dash up to 0.28. The same on every pose. Click a number and type it, " +
+                       "or drag it up or down.";
+                break;
             case KatanaMoves.Kind.PoseLPlace:
                 title = "Left hand place in this pose (metres, on the hilt)";
                 now = "X across the flat, Y toward the tip, Z toward the edge";
-                help = "Slides it on the hilt, on top of the Grip's slide, blended through the move. Left drag moves " +
+                help = (_atk == Combo.SabreStab ? "From its place just under the right one. Left drag moves "
+                                                : "Slides it on the hilt, on top of the Grip's slide, blended through the move. Left drag moves ") +
                        "it on the screen, right drag toward or away from you.";
                 break;
             case KatanaMoves.Kind.PoseLTurn:
@@ -1714,13 +1839,14 @@ internal static class KatanaEditor
                         (kind is KatanaMoves.Kind.PoseR or KatanaMoves.Kind.PoseL ? "index, middle, ring" : "little, thumb");
                 now = KatanaMoves.HasKeys(_atk) ? "0 = open, 1 = a tight fist; blended through the move" : "0 = open, 1 = a tight fist";
                 help = "Starts as " + (Other
-                                          ? left ? Combo.StalMove(_atk) ? "the support grip on the hilt ([Fingers] SupportFingers, SupportIndexFinger, SupportThumb)"
+                                          ? left ? _atk == Combo.SabreStab ? "a fist round the hilt"
+                                                 : Combo.StalMove(_atk) ? "the support grip on the hilt (Flexible Finger Bones' [Support hand])"
                                                  : "open (the game's hand; while she holds the pistol in it, it grips the pistol)"
-                                                 : "the melee grip ([Fingers] MeleeFingers, MeleeIndexFinger, MeleeThumb)"
+                                                 : "the melee grip (Flexible Finger Bones' [Melee grip])"
                                           : left && Combo.LeftFree(_atk) ? "the sheathed idle's left fingers (her left hand hangs free in this move)"
                                                                          : "the Grip's fingers") +
                        ". Drag up-down moves all of them; click one number to change it alone. R resets it." +
-                       (Fingers.Off ? " (Off: the separate Flexible Finger Bones mod is installed.)" : "");
+                       (Fingers.Off ? " (Off: her fingers need the mod Flexible Finger Bones.)" : "");
                 break;
             }
             case KatanaMoves.Kind.HipPlace:
@@ -1762,7 +1888,7 @@ internal static class KatanaEditor
                 now = "0 = open (as the game made the hand), 1 = a tight fist";
                 help = (_atk == KatanaMoves.Grip ? "How far each finger closes round the hilt. " : "How far each finger closes, sheathed. ") +
                        "Drag up-down moves all of them; click one number to change it alone." +
-                       (Fingers.Off ? " (Off: the separate Flexible Finger Bones mod is installed.)" : "");
+                       (Fingers.Off ? " (Off: her fingers need the mod Flexible Finger Bones.)" : "");
                 break;
             case KatanaMoves.Kind.GuardPlace:
                 title = "Guard place (metres)";
@@ -1805,6 +1931,7 @@ internal static class KatanaEditor
                 title = "Sabre in hand (metres, moved from the game's grip)";
                 now = "X across the flat, Y toward the tip, Z toward the edge";
                 help = (_atk == Combo.SabreGuard ? "Slides the sabre in her hand in the guard. "
+                        : _atk == Combo.SabreStab ? "Slides the sabre in her right hand in this pose. "
                         : KatanaMoves.PoseGrip(_atk) ? "Slides her hand along the sabre in this pose (the sabre keeps its path). "
                         : "Slides the sabre in her hanging hand. ") + "Left drag moves it on the screen, right drag toward or away " +
                        "from you.";
@@ -1813,6 +1940,7 @@ internal static class KatanaEditor
                 title = "Turn in hand (degrees, about her hand)";
                 now = "about the sabre's X (across the flat), Y (along it) and Z (toward the edge)";
                 help = (_atk == Combo.SabreGuard ? "Turns the sabre in her hand in the guard. "
+                        : _atk == Combo.SabreStab ? "Turns her right hand on the hilt in this pose (the blade keeps pointing where it does). "
                         : KatanaMoves.PoseGrip(_atk) ? "Turns her hand on the sabre in this pose (the sabre keeps its path). "
                         : "Turns the sabre in her hanging hand. ") + "Left drag: up-down and left-right; right drag turns it round.";
                 break;
@@ -1879,6 +2007,7 @@ internal static class KatanaEditor
                 Button = Text(text, 11, TextAnchor.MiddleCenter, FontStyle.Normal, Tex(new Color(0.08f, 0.2f, 0.12f, 1f)));
                 ButtonOn = Text(Color.white, 11, TextAnchor.MiddleCenter, FontStyle.Bold, Tex(new Color(0.12f, 0.42f, 0.2f, 1f)));
                 ButtonHover = Text(Color.white, 11, TextAnchor.MiddleCenter, FontStyle.Normal, Tex(new Color(0.16f, 0.4f, 0.22f, 1f)));
+                Button.padding = ButtonOn.padding = ButtonHover.padding = Pad(1, 1, 0, 0); // (centred: room for the text)
 
                 InfoTitle = Text(green, 12, TextAnchor.MiddleLeft, FontStyle.Bold, null);
                 Info = Text(text, 11, TextAnchor.MiddleLeft, FontStyle.Normal, null);

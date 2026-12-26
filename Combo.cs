@@ -60,9 +60,14 @@ internal static partial class Combo
         // The Sabre's slashes and parry swing (1.38.0): the sabre in her hand, moved and turned from the game's grip
         // (its own frame: X across the flat, Y toward the tip, Z toward the edge); its elbow is Elbows.x.
         public Vector3 SGrip, SGripTurn;
-        // (1.39.0) And turned round its length in her hand, degrees (her hand not turning with it): the guard's blade twist
-        // at the parry swing's contact.
-        public float SGripTwist;
+        // (1.5.8) The Sabre's stab (ComboStab): her feet (metres from her hips: x to her right, z forward) as far as Stride
+        // says, turned out by FeetOut degrees (x the right one, y the left one); her left hand on the hilt too as far as
+        // TwoHands says, the blade tipped toward her knuckles by HiltTilt degrees; and the lean straight ahead (Straight),
+        // however far she is turned.
+        public Vector3 FootL, FootR, FeetOut;
+        public float Stride, TwoHands, HiltTilt, Straight;
+        // (1.5.8) The Sword of Stalingrad on its way into its guard: how far her left hand is up the blade (0..1).
+        public float UpBlade;
     }
 
     private struct Hit
@@ -129,7 +134,7 @@ internal static partial class Combo
     private const float HeavyWindUp = 0.18f; // seconds at normal speed: the knife drawn back for the stab
 
     /// <summary>The attack under way is the game's own stab (right click), not one of the combo's cuts.</summary>
-    public static bool GameStab => _stab;
+    public static bool GameStab => _stab || Attack.Stabbing;
 
     /// <summary>The current (or last) hit is a knife's heavy stab.</summary>
     public static bool KnifeHeavyHit => _step == HeavyStep;
@@ -420,6 +425,34 @@ internal static partial class Combo
         return t <= 0f ? _settleFrom : Blend(_settleFrom, rest, Ease(Math.Min(1f, t / Math.Max(0.05f, st.y))));
     }
 
+    /// <summary>
+    /// (1.5.8) The last move is over and the combo let go of her arm right there, to go straight down into the low carry
+    /// (Carry, Swing.GoOver); until the next move. (Every move used to end in the game's raised hold, and her arm sank from
+    /// up there.) What's left of the game's own swing isn't shown any more.
+    /// </summary>
+    public static bool LetGo { get; private set; }
+
+    /// <summary>(1.5.8) The seconds that takes; 0 once she blocked meanwhile.</summary>
+    public static float Down { get; private set; }
+
+    private static bool LetDown(float seconds)
+    {
+        if (!Carry.Takes) return false;
+        LetGo = true;
+        Down = Math.Max(0.05f, seconds);
+        _haveLast = false;
+        return true;
+    }
+
+    /// <summary>The cut's end has been held as long as it settles (the editor's "Settle time").</summary>
+    private static bool SettleHeld(float now) => _settleStep < 0 || Dual.Reloading || now - _settleEnd >= SabreSettle[_settleStep].x;
+
+    // Seconds her arm takes down into the carry: longer than it used to take back to the raised hold (the times of the
+    // Melee Editor: "Settle time", the stab's "back"), as it goes all the way.
+    private static float DownAfterCut(int settle) => 0.3f + (settle < 0 ? 0f : SabreSettle[settle].y);
+    private static float DownAfterStab => 0.25f + StabTimes.z;
+    private static float DownAfterParry => 0.15f + ParryBack0 / ParrySpeedNow;
+
     /// <summary>Where the recovery goes when no next cut is wanted: the settle while it lasts, else rest.</summary>
     private static Key SettleBase(float now, in Key rest) => SabreSettling(now) ? SettlePose(now, rest) : rest;
 
@@ -673,7 +706,7 @@ internal static partial class Combo
     /// way back (RiseLeftHand), a perfect parry's swing, and putting it away (Iai.OneHanded).
     /// </summary>
     public static bool KatanaOneHanded =>
-        _noto || ParryPlaying || Special.OneHanded || EditAttack == 0 || EditAttack == EditSheathe || EditAttack == EditDash || (_step == DrawStep && !Block.Blocking
+        _noto || ParryPlaying || Special.OneHanded || EditAttack == 0 || EditAttack == EditSheathe || EditAttack == EditDash || KatanaParryMove(EditAttack) || (_step == DrawStep && !Block.Blocking
                                   && (_winding || _swinging || _follow || _ownRec || _attacking
                                       || Time.time - _riseEnd < RiseHold + RiseBack * RiseLeftHand));
 
@@ -681,7 +714,8 @@ internal static partial class Combo
     {
         get
         {
-            float t = Time.unscaledTime - Parry.LastParry;
+            // (1.5.8: from when its swing began: one more parry while it's still cutting doesn't start it again.)
+            float t = Time.unscaledTime - (Parry.LastParry == _parryFor ? _parryAt : Parry.LastParry);
             return Plugin.ParryFlick.Value && t >= 0f && t <= ParryTotal;
         }
     }
@@ -777,7 +811,8 @@ internal static partial class Combo
     // A hanging guard (the user's wish, 2026-12-06): both hands up by the right side of her head, the blade slanting
     // down across in front of her to her left, edge up and out. Her chest turns to the right (a little more than the
     // game's own armed pose has it), so her left hand reaches the hilt up there too, and she leans into it a little.
-    private static readonly BodyKey KatanaGuardDefault = new(60f, 4f, -0.27f, 0.37f, 0.20f, -0.61f, -0.71f, 0.35f, 0f, 0f, 0f);
+    // (1.5.8: the user's own place and blade, 2026-12-26; its twist: MakeGuardCurl.)
+    private static readonly BodyKey KatanaGuardDefault = new(60f, 4f, -0.2585f, 0.1929f, 0.2831f, -0.5527f, -0.7359f, 0.391f, 0f, 0f, 0f);
     private static BodyKey KatanaGuardKeyNow = KatanaGuardDefault; // (1.43.0: the Katana editor's Guard sets it)
     private static readonly Vector3 KatanaGuardEdge = new(-0.7f, 0.6f, 0.3f); // up and out to her left, a little forward
     private const float GuardFromSheath = 0.18f; // seconds (real time): out of the sheath straight up into the guard
@@ -898,11 +933,7 @@ internal static partial class Combo
         _kGuardT = Math.Min(1f, _kGuardT + Time.unscaledDeltaTime / _kGuardTime);
         var guard = KatanaGuardPose();
         pose = Blend(_kGuardFrom, guard, Ease(_kGuardT));
-        if (Block.Kick(out var kickPos, out var kickEuler))
-        {
-            pose.Slot -= kickPos; // (pose space: the game subtracts pose positions from the slot)
-            pose.Rot = Quaternion.Euler(pose.Rot.eulerAngles + kickEuler);
-        }
+        Knocked(ref pose);
         _lastEnd = now; // the block key let go, she holds it ready a while, then puts it away (unless she cuts)
         if (_kGuardT >= 1f && !_kGuardLogged)
         {
@@ -918,23 +949,58 @@ internal static partial class Combo
     // The perfect-parry swing: from the guard, the blade sweeps out to her right and the arm ends fully extended to
     // that side at shoulder height, blade pointing out and a little back, her chest opened to the right and her
     // weight over the right foot. Contact (blade upright in front), sweep, out, settle. (The Katana's own.)
+    // (1.5.8: the Melee Editor's Parry 1 of the Katana; 2026-12-26: the user's own poses, contact and sweep up from the
+    // hanging guard.)
     private static readonly BodyKey[] KatanaParryKeys =
+    {
+        new(-10f, 2f, 0.0506f, 0.4135f, 0.1194f, -0.4853f, -0.7051f, 0.517f, 0.02f, 0.02f, 0f),
+        new(15f, 0f, -0.0275f, 0.4565f, 0.1854f, -0.7037f, 0.0428f, 0.7092f, 0.03f, 0.03f, 0.02f),
+        new(60f, -1f, 0.62f, 0.04f, 0.12f, 0.8575f, 0.1009f, -0.5044f, -0.02f, 0.04f, 0.06f),
+        new(55f, -2f, 0.58f, 0f, 0.1f, 0.9062f, 0f, -0.4229f, -0.02f, 0.04f, 0.05f),
+    };
+    private static readonly BodyKey[] KatanaParryDefaults = (BodyKey[])KatanaParryKeys.Clone();
+    // The way its edges lead (LeadKeys): the keys the user set its twists against.
+    private static readonly BodyKey[] KatanaParryLead =
     {
         new(-10f, 2f, -0.12f, 0.12f, 0.40f, 0.10f, 1f, 0.20f, 0.02f, 0.02f, 0f),
         new(15f, 0f, 0.22f, 0.10f, 0.42f, 0.80f, 0.50f, 0.30f, 0.03f, 0.03f, 0.02f),
         new(40f, -3f, 0.62f, 0.04f, 0.12f, 0.85f, 0.10f, -0.50f, -0.02f, 0.04f, 0.06f),
         new(34f, -2f, 0.58f, 0.00f, 0.10f, 0.90f, 0.00f, -0.42f, -0.02f, 0.04f, 0.05f),
     };
-    // (1.26.0) The Sabre editor changes ParryKeys; the Katana keeps the mod's own swing (KatanaParryKeys).
+
+    // (1.5.8, the user's wish, 2026-12-26) The Katana's follow-up, like the Sabre's (Parry2Keys): a second perfect parry soon
+    // after the first swings back, from high on her right down to low on her left, in her right hand alone; then round in
+    // front of her up into the hanging guard. Contact, sweep, out, settle, the way back. (2026-12-26: the user's own poses.)
+    private static readonly BodyKey[] KatanaParry2Keys =
+    {
+        new(55f, -3f, 0.4067f, 0.1713f, 0.328f, 0.7682f, 0.3409f, 0.542f, -0.02f, -0.01f, 0.05f),
+        new(38f, 4f, -0.321f, 0.0311f, 0.5212f, -0.1269f, 0.3876f, 0.9131f, 0.05f, 0.05f, 0.01f),
+        new(-40.5f, 5f, -0.5043f, -0.0199f, 0.4741f, -0.6344f, 0.2097f, 0.7441f, 0.1f, 0.1f, -0.05f),
+        new(-40f, 10f, -0.3564f, 0.086f, 0.4751f, -0.0979f, 0.2602f, 0.9606f, 0.1f, 0.1f, -0.05f),
+        new(46f, 5f, -0.0804f, 0.2258f, 0.2701f, -0.5646f, -0.7825f, 0.2624f, 0.05f, 0.05f, 0f),
+    };
+    private static readonly BodyKey[] KatanaParry2Defaults = (BodyKey[])KatanaParry2Keys.Clone();
+    // The way its edges lead (LeadKeys): the keys the user set its twists against.
+    private static readonly BodyKey[] KatanaParry2Lead =
+    {
+        new(48f, -3f, 0.1572f, 0.32f, 0.4661f, 0.45f, 0.86f, 0.05f, -0.02f, -0.01f, 0.05f),
+        new(38f, 4f, -0.1513f, 0.10f, 0.5712f, 0.35f, 0.35f, 0.87f, 0.05f, 0.05f, 0.01f),
+        new(30f, 10f, -0.42f, -0.20f, 0.41f, -0.88f, -0.30f, 0.36f, 0.10f, 0.10f, -0.05f),
+        new(30f, 10f, -0.42f, -0.20f, 0.41f, -0.88f, -0.30f, 0.36f, 0.10f, 0.10f, -0.05f),
+        new(46f, 5f, -0.25f, 0.12f, 0.46f, -0.70f, -0.50f, 0.50f, 0.05f, 0.05f, 0f),
+    };
+
+    // (1.26.0) The Sabre editor changes ParryKeys; the Katana has its own (KatanaParryKeys).
     // 1.39.0: the user's contact (2026-12-08). The Sabre's swing starts from its guard now (SabreGuardKey); 1.39.1: unless
     // the editor gave the contact a pose of its own (ParryFromGuard off; it starts as the guard's, GuardAsContact).
     // 1.39.4: the user's whole swing (2026-12-09, the Sabre editor; its contact a pose of its own, ParryFromGuard off).
+    // 1.5.8: settle is the same pose as out, but for her chest, turned further right in both (the user's, 2026-12-26).
     private static readonly BodyKey[] ParryKeys =
     {
         new(-10.9456f, 6.5f, -0.0408f, 0.2679f, 0.3075f, -0.3761f, -0.9244f, 0.063f, 0f, 0f, 0f),
         new(-13.5f, -3.75f, 0.1733f, -0.0027f, 0.2316f, -0.6997f, 0.3396f, 0.6285f, 0.03f, 0.03f, 0.02f),
-        new(40f, -3f, 0.2405f, 0.1833f, 0.5851f, 0.8149f, 0.5625f, 0.1401f, -0.02f, 0.04f, 0.06f),
-        new(34f, -2f, 0.2703f, 0.1127f, 0.5703f, 0.8189f, 0.3748f, 0.4347f, -0.02f, 0.04f, 0.05f),
+        new(90f, -3f, 0.2405f, 0.1833f, 0.5851f, 0.8149f, 0.5625f, 0.1401f, -0.02f, 0.04f, 0.06f),
+        new(70f, -3f, 0.2405f, 0.1833f, 0.5851f, 0.8149f, 0.5625f, 0.1401f, -0.02f, 0.04f, 0.06f),
     };
     private static readonly BodyKey[] ParryDefaults = (BodyKey[])ParryKeys.Clone();
     // (1.39.3) The way the swing's edges lead (LeadKeys): the keys the user set its twists against (1.39.0's).
@@ -946,24 +1012,53 @@ internal static partial class Combo
         new(34f, -2f, 0.58f, 0.00f, 0.10f, 0.90f, 0.00f, -0.42f, -0.02f, 0.04f, 0.05f),
     };
     private static BodyKey[] ParryKeysNow => Block.KatanaInHand ? KatanaParryKeys : ParryKeys;
+    private static BodyKey[] Parry2KeysNow => Block.KatanaInHand ? KatanaParry2Keys : Parry2Keys;
 
-    // Its timing (seconds, real time): into the contact pose, the snap out, the hold, the way back.
-    private const float ParryIn0 = 0.04f, ParrySnap0 = 0.13f, ParryHold0 = 0.22f, ParryBack0 = 0.35f;
-    // (1.26.0: the Sabre's swing at its editor move speed; the Katana's as made.)
-    private static float ParrySpeedNow => Block.KatanaInHand ? 1f : SpeedOf(SabreParry);
-    private static float ParryIn => ParryIn0 / ParrySpeedNow;
-    private static float ParrySnap => ParrySnap0 / ParrySpeedNow;
-    private static float ParryHold => ParryHold0 / ParrySpeedNow;
-    private static float ParryBack => ParryBack0 / ParrySpeedNow;
-    private static float ParryTotal => ParryIn + ParrySnap + ParryHold + ParryBack;
+    // (1.5.8, the user's wish, 2026-12-25) The Sabre's follow-up: a second perfect parry soon after the first swings back
+    // the other way, from high on her right down to low on her left (the one the user picked of three example videos).
+    // Contact, sweep, out, settle, then a pose on the way back: straight to the guard the blade would cut through her, so
+    // it goes round in front of her. Her chest stays turned to the right in all of them: turned to the left, the open end
+    // of her upper arm shows in first person. (2026-12-26: the user's own poses, the Melee Editor.)
+    private static readonly BodyKey[] Parry2Keys =
+    {
+        new(70f, -0.25f, 0.1971f, 0.2229f, 0.5742f, 0.5771f, 0.8092f, 0.1101f, -0.02f, -0.01f, 0.05f),
+        new(38f, 4f, -0.2003f, 0.0428f, 0.6599f, 0.3497f, 0.3497f, 0.8692f, 0.05f, 0.05f, 0.01f),
+        new(-18.25f, 7f, -0.502f, -0.2444f, 0.4803f, -0.9297f, 0.0596f, 0.3634f, 0.1f, 0.1f, -0.05f),
+        new(-3.75f, 0.5f, -0.5569f, -0.2238f, 0.2951f, -0.9917f, 0.0377f, 0.1225f, 0.09f, 0.09f, -0.04f),
+        new(20f, 4f, 0.0883f, -0.5918f, 0.266f, 0.2364f, -0.487f, 0.8408f, 0.05f, 0.06f, 0f),
+    };
+    private static readonly BodyKey[] Parry2Defaults = (BodyKey[])Parry2Keys.Clone();
+    // The way its edges lead (LeadKeys): the keys the user set its twists against.
+    private static readonly BodyKey[] Parry2Lead =
+    {
+        new(48f, -3f, 0.1572f, 0.32f, 0.4661f, 0.45f, 0.86f, 0.05f, -0.02f, -0.01f, 0.05f),
+        new(38f, 4f, -0.1513f, 0.10f, 0.5712f, 0.35f, 0.35f, 0.87f, 0.05f, 0.05f, 0.01f),
+        new(40f, 12f, -0.5354f, -0.20f, 0.0468f, -0.80f, -0.38f, 0.46f, 0.10f, 0.10f, -0.05f),
+        new(42f, 10f, -0.5287f, -0.21f, 0.0422f, -0.72f, -0.32f, 0.60f, 0.09f, 0.09f, -0.04f),
+        new(20f, 4f, -0.2039f, -0.02f, 0.6391f, -0.25f, -0.12f, 0.96f, 0.05f, 0.06f, 0f),
+    };
+    private const float FollowUpWithin = 1.2f; // it follows a parry at most this long ago (seconds, real time)
 
-    /// <summary>The parry swing is snapping out (the trail draws it).</summary>
+    // Their timing (seconds, real time): into the contact pose, the snap out, the hold, the way back (the follow-up's hold
+    // and way back are the first swing's).
+    private const float ParryIn0 = 0.04f, ParrySnap0 = 0.13f, ParryHold0 = 0.22f, ParryBack0 = 0.35f,
+                        Parry2In0 = 0.05f, Parry2Snap0 = 0.15f;
+
+    /// <summary>The follow-up is the swing under way (or was the last one).</summary>
+    private static bool SecondParry => _parry2;
+    // (1.26.0: at their editor move speed.)
+    private static float ParrySpeedNow => Block.KatanaInHand ? SpeedOf(_parry2 ? KatanaParry2 : KatanaParry) : SpeedOf(_parry2 ? SabreParry2 : SabreParry);
+    private static float ParryIn => (SecondParry ? Parry2In0 : ParryIn0) / ParrySpeedNow;
+    private static float ParrySnap => (SecondParry ? Parry2Snap0 : ParrySnap0) / ParrySpeedNow;
+    private static float ParryTotal => ParryIn + ParrySnap + (ParryHold0 + ParryBack0) / ParrySpeedNow;
+
+    /// <summary>The parry swing is snapping out (the trail draws it; the follow-up's from the top on, not on its way up).</summary>
     public static bool ParryCutting
     {
         get
         {
-            float t = Time.unscaledTime - Parry.LastParry;
-            return Plugin.ParryFlick.Value && t >= 0f && t < ParryIn + ParrySnap + 0.05f;
+            float t = Time.unscaledTime - _parryAt;
+            return Plugin.ParryFlick.Value && t >= (SecondParry ? ParryIn : 0f) && t < ParryIn + ParrySnap + 0.05f;
         }
     }
 
@@ -975,10 +1070,10 @@ internal static partial class Combo
 
     /// <summary>True during an attack and shortly after it (keeps the low carry away between hits).</summary>
     public static bool Active =>
-        _attacking || _winding || Time.time - _lastEnd <= Plugin.ComboWindow.Value;
+        _attacking || _winding || Attack.StabHeld || Time.time - _lastEnd <= Plugin.ComboWindow.Value;
 
     /// <summary>True while an attack is under way (wind-up, strike, recovery), not in the pause between hits.</summary>
-    public static bool Busy => _attacking || _winding || Driving || _follow || _ownRec;
+    public static bool Busy => _attacking || _winding || Driving || _follow || _ownRec || Attack.StabHeld;
 
     /// <summary>The cut is still being shown after the game ended its strike early (no damage then).</summary>
     public static bool Cutting => _follow;
@@ -1018,11 +1113,14 @@ internal static partial class Combo
             if (Attack.ClickMode && (Plunge.Holding || (Block.TwoHandedDrawn && Plunge.InAir))) return false;
             if (Attack.HeavyCharging) return false; // a knife's stab charges while right click is held
             if (Time.frameCount - _holdFrame > 2 || !_inControl) return true;
+            // (1.5.8: her arm just coming down from a parry: at once, as during its swing; the click is read before this frame's update)
+            if ((LetGo || Block.KatanaInHand) && Time.unscaledTime - Time.unscaledDeltaTime <= _riposteUntil) return true;
             return _woundUp && _windFor == Attack.QueuedAt;
         }
     }
 
     private static float _windFor = -1f; // the click (Attack.QueuedAt) the wind-up was for
+    private static float _riposteUntil = -10f; // (unscaled) a click until then strikes at once: the time the parry takes back into the guard
 
     private static int _step = -1;
     private static float _lastEnd = -100f;
@@ -1147,6 +1245,7 @@ internal static partial class Combo
         TurnKey(ref _riseFrom, turn);
         TurnKey(ref _kGuardFrom, turn);
         TurnKey(ref _parryFrom, turn);
+        TurnKey(ref _parryShown, turn);
         TurnKey(ref _spFrom, turn);
     }
 
@@ -1198,7 +1297,9 @@ internal static partial class Combo
         _noto = false;
         _kGuard = false;
         _settleStep = -1;
-        Driving = false;
+        _sPhase = StabPhase.None;
+        Driving = LetGo = false;
+        Down = 0f;
     }
 
     public static Poses Read(meleeWeapon m) => new()
@@ -1225,9 +1326,12 @@ internal static partial class Combo
         _haveRest = true;
     }
 
-    /// <summary>Swing.cs, before it turns her: where her spine and right shoulder are, in her view.</summary>
+    /// <summary>
+    /// Swing.cs, before it turns her: where her spine and shoulders are, in her view (1.5.8: her hips, chest and upper chest
+    /// too, and how high her hips are above her feet, for the Sabre's stab).
+    /// </summary>
     public static void ObserveBody(Transform pivot, Vector3 spineWorld, Vector3 shoulderWorld, Vector3 leftShoulderWorld,
-                                   Vector3 rightWorld)
+                                   Vector3 rightWorld, Vector3 hipsWorld, Vector3 chestWorld, Vector3 upperWorld, float hipHeight)
     {
         if (!Util.Alive(pivot)) return;
         UseFrame(pivot);
@@ -1241,11 +1345,17 @@ internal static partial class Combo
         _observedBodyFramed = _bodyFramed;
         _spineV = Vector3.Lerp(_spineV, spine, k);
         _shoulderV = Vector3.Lerp(_shoulderV, shoulder, k);
+        var shoulderL = toView * (pivot.InverseTransformPoint(leftShoulderWorld) - origin);
+        _shoulderLV = Vector3.Lerp(_shoulderLV, shoulderL, k);
+        _hipsV = Vector3.Lerp(_hipsV, toView * (pivot.InverseTransformPoint(hipsWorld) - origin), k);
+        _chestV = Vector3.Lerp(_chestV, toView * (pivot.InverseTransformPoint(chestWorld) - origin), k);
+        _upperV = Vector3.Lerp(_upperV, toView * (pivot.InverseTransformPoint(upperWorld) - origin), k);
+        _hipHeight = Mathf.Lerp(_hipHeight, hipHeight, k);
         _upV = (toView * (inv * Vector3.up)).normalized;
         var right = toView * (inv * rightWorld);
         _rightV = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
         // How far her chest is already turned from her view (in third person she doesn't always face it).
-        var across = Vector3.ProjectOnPlane(shoulder - toView * (pivot.InverseTransformPoint(leftShoulderWorld) - origin), _upV);
+        var across = Vector3.ProjectOnPlane(shoulder - shoulderL, _upV);
         if (across.sqrMagnitude > 1e-4f)
         {
             float yaw = Math.Clamp(Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.right, _upV), across, _upV), -80f, 80f);
@@ -1268,6 +1378,8 @@ internal static partial class Combo
     {
         pos = default;
         euler = default;
+        _letBefore = Driving ? Letting : 1f;
+        Letting = 0f;
         Driving = false;
         _outInBody = false;
         Spin = 0f;
@@ -1286,7 +1398,10 @@ internal static partial class Combo
         }
         CutSpeed(melee);
         _gameEuler = orig.Euler;
+        _gameStart = orig.StartEuler;
+        _gamePart = Mathf.Clamp01(cp.swingStrength);
         if (!Block.Blocking || !Block.KatanaInHand) _kGuard = false; // (the next guard rises from where the sword is)
+        if (Block.Blocking) Down = 0f;
 
         var slotT = cp.WeaponSlot;
         if (Util.Alive(slotT))
@@ -1309,11 +1424,14 @@ internal static partial class Combo
         // The Sabre editor (KatanaEditor, 1.26.0; the Stalingrad's and the hook's 1.29.0): the picked pose of a move
         // (or it replayed). The guard and the carry are shown by Block and Carry themselves (the guard held up while
         // it's picked), the hook at rest as the game holds it.
-        if (EditAttack >= SabreSlash1 && EditAttack != KatanaGuardMove && KatanaMoves.InHand(EditAttack))
+        if (EditAttack >= SabreSlash1 && !KatanaPosed(EditAttack) && KatanaMoves.InHand(EditAttack))
         {
             _haveLast = false;
             if (!KatanaMoves.HasKeys(EditAttack)) return false;
-            return Output(EditPose(Home(orig)), orig, out pos, out euler);
+            var edited = EditPose(Home(orig));
+            if (_editDown > 0f && (LetGo || LetDown(_editDown))) return false; // (1.5.8: a replay's end, as in the game)
+            if (EditAttack == SabreStab) StabEdited(edited, cp.WeaponSlot.parent.rotation * _eyeRot); // (1.5.8)
+            return Output(edited, orig, out pos, out euler);
         }
         // The attack editor (KatanaEditor): the sword out, in the picked pose of the picked attack (or the cut replayed).
         if (EditAttack >= 0 && Block.KatanaInHand)
@@ -1329,7 +1447,7 @@ internal static partial class Combo
             }
             if (Iai.Sheathed) Iai.Draw("the attack editor");
             // The ready hold and the grip: held ready.
-            var shown = EditAttack >= EditMoves && EditAttack != KatanaGuardMove ? Home(orig) : EditPose(Home(orig)); // (1.43.0: the guard posed)
+            var shown = EditAttack >= EditMoves && !KatanaPosed(EditAttack) ? Home(orig) : EditPose(Home(orig)); // (1.43.0: the guard posed, 1.5.8: its parries)
             _last = shown;
             _haveLast = true;
             return Output(shown, orig, out pos, out euler);
@@ -1366,14 +1484,28 @@ internal static partial class Combo
         bool attack = s.meleeAttack, swinging = s.isSwinging;
         float strength = s.swingStrength, timer = s.swingTimer;
         bool click = Attack.ClickMode;
+        // (1.5.8) Her arm is on its way down, or down: what's left of the game's own swing isn't shown any more, and the next
+        // click winds up at once (the game takes it once its swing is over).
+        bool begins = swinging && !_swinging, down = LetGo && !begins;
+        // (1.5.8) Clicked as the guard of the Sabre or the Sword of Stalingrad comes down (the block key just let go): the cut
+        // goes on from there. (The guard was shown until it was down, and the sword jumped into the middle of the cut.)
+        bool riposte = !down && !allowed && !Block.Blocking && attack && !s.stab && (Block.SabreInHand || Block.TwoHandedDrawn);
+        if (riposte) allowed = true;
         bool gameReady = !swinging && !attack && timer <= 0f && !_follow && !_ownRec;
+        // (1.5.8) The Sword of Stalingrad on its way back from a guard raised in the middle of a cut: the next click winds up
+        // from there at once too, in what's left of the game's recovery, and the combo goes on (the block ended that cut).
+        bool lowering = Block.TwoHandedDrawn && !Block.Blocking && Time.frameCount - _coverFrame <= 1;
         // Winding up: holding attack (ChargedAttacks), or a click waiting while the wind-up plays.
-        bool winding = click ? Attack.Queued && gameReady && allowed : !attack && strength > 0.0501f;
+        bool winding = click ? Attack.Queued && (gameReady || ((down || lowering || _winding) && !swinging && !s.stab)) && allowed : !attack && strength > 0.0501f;
         // Game time: the game's swing and recovery slow down with the world (the reflex augmentation's slow
         // motion), so the wind-up, the combo window and the rest go with them.
         float now = Time.time, dt = Time.deltaTime;
         var rest = Home(orig);
-        var current = _haveLast ? _last : rest;
+        var current = _haveLast ? _last : riposte && Lowered(out var lowered) ? lowered : rest;
+
+        // (1.5.8) Clicked again while the wind-up already plays in the game's recovery: that click replaces the waiting one, and
+        // the wind-up is for it now. (She stayed wound up, and neither of the two struck.)
+        if (winding && _winding) _windFor = Attack.QueuedAt;
 
         // Recovery over (noted first: a waiting click starts its wind-up this same frame and must see it).
         if (!attack && _attacking && !_follow && !_ownRec) _lastEnd = now;
@@ -1382,11 +1514,19 @@ internal static partial class Combo
             // Lowered in the carry: the wind-up starts from the sabre as it is shown there, not from the game's
             // raised pose underneath.
             bool fromCarry = Carry.LastCarry(out var carryPos, out var carryRot);
-            if (fromCarry) current = new Key { Slot = carryPos, Rot = carryRot };
+            if (fromCarry) current = AsShown(out var carried) ? carried : new Key { Slot = carryPos, Rot = carryRot };
+            float up = fromCarry ? Swing.Over : 0f; // (1.5.8: only just let down from the last move: not all the way up again)
+            // (1.5.8) A chain keeps its rhythm, however far down her arm is already: as quick as out of the game's hold.
+            float quick = !fromCarry && !Carry.Takes ? 0f : attack ? 1f : Math.Max(up, 1f - Mathf.Clamp01((now - _lastEnd - 0.13f) / 0.15f));
+            if (click) s.stab = false; // (still set from the Sabre's last stab: this one is a cut)
+            // (Clicked before the big sword's guard was down: the cut comes as soon as the game can, however far the wind-up is.)
+            bool through = Block.TwoHandedDrawn && (riposte || (lowering && _woundUp && _windFor == Attack.QueuedAt));
+            if (lowering && attack) _lastEnd = now;
             Select(s, now, current);
             _settleStep = -1; // (a new cut: no more settling)
             _windT = 0f;
-            _woundUp = false;
+            _windSide = default;
+            _woundUp = through && _step != PlungeStep;
             if (_step >= 0)
             {
                 // From far away the full wind-up; already near the wind-up pose (a chained hit) a short one. The
@@ -1396,18 +1536,34 @@ internal static partial class Combo
                            : _step == HeavyStep ? HeavyWindUp
                            : _step == DrawStep ? DrawWindUp
                            // (The Katana's step 0 is its attack 2, which only ever follows attack 1: no first wind-up.)
-                           : fromCarry || (_step == 0 && !(_chained && Block.KatanaInHand)) ? Math.Max(Plugin.WindUpTime.Value, Plugin.FirstWindUpTime.Value)
-                                                     : Plugin.WindUpTime.Value;
-                _windTime = Math.Max(0.01f, full) * Math.Clamp(angle / 90f, fromCarry ? 1f : 0.25f, 1f) / Plugin.Speed;
+                           : fromCarry || (_step == 0 && !(_chained && Block.KatanaInHand))
+                               ? Mathf.Lerp(Math.Max(Plugin.WindUpTime.Value, Plugin.FirstWindUpTime.Value), Plugin.WindUpTime.Value, quick)
+                               : Plugin.WindUpTime.Value;
+                _windTime = Math.Max(0.01f, full) * Math.Clamp(angle / 90f, fromCarry ? Mathf.Lerp(1f, 0.25f, up) : 0.25f, 1f) / Plugin.Speed;
+                if (lowering && attack)
+                {
+                    // (The big sword out of its guard: wound up when she would be in a chain, on the way there until the game's
+                    // recovery is over, the rest of it then.)
+                    float left = timer / (3f * Plugin.Speed);
+                    _windTime = left + full * Math.Clamp(angle / 90f * (1f - left / 0.1f), 0.25f, 1f) / Plugin.Speed;
+                }
             }
         }
         if (swinging && !_swinging) // the strike starts
         {
+            if (!_haveLast && !riposte && AsShown(out var shownNow)) current = shownNow; // (1.5.8: out of a parry: from where it is)
             if (!_selected) Select(s, now, current); // a quick tap (ChargedAttacks) never showed a wind-up
             _from = current;
             _strikeFrom = current;
             _woundUp = false;
             _follow = _ownRec = false;
+            _coverFrame = -10; // (a cut of its own: no more on the way into or out of the guard)
+            // (1.5.8) Begun under a parry's swing: drawn from its start all the same.
+            if (timer > 0.25f && !_stab && _step >= 0 && Block.SabreInHand)
+            {
+                _follow = true;
+                _followT = 0f;
+            }
             _cutTime = click && Plugin.CutTime.Value > 0.01f
                 ? (_step == PlungeStep ? PlungeCut : _step == DrawStep ? DrawCut / Plugin.Speed : Plugin.CutTime.Value / Plugin.Speed)
                 : 1f / Math.Max(0.1f, (1f + s.swingMultiplier) * Math.Max(0.1f, melee.SwingSpeed));
@@ -1420,6 +1576,9 @@ internal static partial class Combo
                     Plugin.L.LogWarning($"Jump attack: the cut started before she landed ({Plunge.Describe()}).");
                 if (!click) Plunge.Drop(); // held attacks (ChargedAttacks): no waiting, down at once
             }
+            if (_stab && _stabLogs++ < 15)
+                Plugin.L.LogInfo($"Sabre stab: charged {s.swingMultiplier:P0}, " +
+                                 (melee.isStabbing ? "enough to run through and to stick in a wall." : "a light one."));
             if (!_stab && _step >= 0)
             {
                 if (Plugin.LogHits.Value)
@@ -1427,7 +1586,9 @@ internal static partial class Combo
                                      (Math.Abs(Time.timeScale - 1f) > 0.01f ? $" (time x{Time.timeScale:F2})." : "."));
             }
         }
-        if (attack && !swinging && _swinging) // strike over (or cut short by a hit): the recovery starts
+        // Strike over (or cut short by a hit): the recovery starts. (1.5.8: not if the next click's wind-up has just begun, out of
+        // a block: the cut that is over would be carried on instead, and the sword jumped back into it.)
+        if (attack && !swinging && _swinging && !_follow && !winding)
         {
             if (timer < 0.95f && _step >= 0 && !_stab && Plugin.FullSwing.Value)
             {
@@ -1447,6 +1608,7 @@ internal static partial class Combo
         _winding = winding;
         _swinging = swinging;
         _attacking = attack;
+        if (click && !attack) _stab = false; // (the Sabre's stab is over)
 
         // A click is held back from the game until its wind-up has played (the game strikes the moment it sees
         // the click, which is often earlier in the frame than this).
@@ -1466,8 +1628,22 @@ internal static partial class Combo
             }
         }
 
+        // The Sabre's stab, from its charge until she's back from it: both hands on the hilt, the lunge (ComboStab).
+        // (Hanging from a ledge: the game's own.)
+        bool free = Util.Alive(Refs.Movement) && !Refs.Movement.LedgeGrab;
+        if (StabPose(click && allowed && free, winding, s, rest, dt, out var stabPose))
+        {
+            _woundUp = false; // (a click made meanwhile winds up once the stab is over)
+            _follow = _ownRec = false;
+            _settleStep = -1;
+            _last = stabPose;
+            _haveLast = true;
+            return Output(stabPose, orig, out pos, out euler);
+        }
+
         bool held = AttackHeld(s);
         _queue = Mathf.MoveTowards(_queue, held ? 1f : 0f, dt / 0.1f);
+
 
         // A knife at rest: held in its guard, low in front of her (the pose eases there from wherever it is).
         if (Plugin.KnifeIdlePose.Value && Block.KnifeDrawn && allowed && !_stab && !winding && !swinging && !attack && !_follow && !_ownRec
@@ -1503,6 +1679,29 @@ internal static partial class Combo
             return Output(ready, orig, out pos, out euler);
         }
 
+        // (1.5.8) The block key in the middle of a cut, or the Sabre at her side: over into her guard from there.
+        if (!winding && CutToGuard(s, !allowed && (Block.Blocking || Block.GuardRaised > 0f), out var coverPose))
+        {
+            if (_follow || _ownRec) _lastEnd = now;
+            _follow = _ownRec = false;
+            _settleStep = -1;
+            if (!allowed && Block.TwoHandedDrawn) // (as in the guard itself, below)
+            {
+                _woundUp = true;
+                _windFor = Attack.QueuedAt;
+            }
+            _last = coverPose;
+            _haveLast = true;
+            return Output(coverPose, orig, out pos, out euler);
+        }
+        // Let down: the carry has the sabre, until something else begins.
+        if (LetGo && !begins && !winding)
+        {
+            _woundUp = _follow = _ownRec = _haveLast = false;
+            _settleStep = -1;
+            return false;
+        }
+
         if (!allowed || _stab || _step < 0)
         {
             _woundUp = true; // nothing to wind up: let the game strike
@@ -1535,6 +1734,15 @@ internal static partial class Combo
                 SettleEnded(now);
             }
         }
+        // (1.5.8) The cut's end held as long as it settles, and no other attack wanted: straight down from there.
+        if (!winding && !swinging && !_follow && !held && (attack || _ownRec || SabreSettling(now)) && SettleHeld(now)
+            && LetDown(DownAfterCut(_settleStep)))
+        {
+            _lastEnd = now;
+            _ownRec = false;
+            _settleStep = -1;
+            return false;
+        }
         // Attack 1 holds its finish through the recovery unless the next cut is wanted (RiseFinish goes on from there).
         bool rise = _step == DrawStep && Block.KatanaInHand;
         if (_follow)
@@ -1544,8 +1752,8 @@ internal static partial class Combo
         else if (_ownRec) // the recovery after a cut that was carried on (the game's own has run meanwhile)
         {
             _ownRecT = Math.Min(1f, _ownRecT + dt * Plugin.Speed / RecoverTime);
-            var target = Blend(rise ? _from : SettleBase(now, rest), Build(NextStep(_step)).Wind, _queue);
-            pose = Blend(target, _from, Ease(rise ? Math.Min(1f, (1f - _ownRecT) / 0.6f) : 1f - _ownRecT));
+            var target = Blend(rise ? _from : SettleBase(now, rest), Build(NextStep(_step)).Wind, _queue, ref _nextSide);
+            pose = BackFrom(target, held, Ease(rise ? Math.Min(1f, (1f - _ownRecT) / 0.6f) : 1f - _ownRecT));
             if (_ownRecT >= 1f)
             {
                 _ownRec = false;
@@ -1555,7 +1763,7 @@ internal static partial class Combo
         else if (winding)
         {
             float w = click ? _windT : Math.Clamp((strength - 0.05f) / Math.Max(0.01f, Plugin.WindUpTime.Value), 0f, 1f);
-            pose = Blend(_from, Build(_step).Wind, Ease(w));
+            pose = Blend(_from, Build(_step).Wind, Ease(w), ref _windSide);
         }
         else if (swinging)
         {
@@ -1564,9 +1772,9 @@ internal static partial class Combo
         else if (attack) // recovery: swingTimer runs back to 0; with the next attack wanted, head for its wind-up
         {
             // (Attack 1: its finish held the first part of it even when the next cut follows.)
-            var target = Blend(rise ? _from : SettleBase(now, rest), Build(NextStep(_step)).Wind, _queue);
+            var target = Blend(rise ? _from : SettleBase(now, rest), Build(NextStep(_step)).Wind, _queue, ref _nextSide);
             float back = Math.Clamp(timer / _recoverFrom, 0f, 1f);
-            pose = Blend(target, _from, Ease(rise ? Math.Min(1f, back / 0.6f) : back));
+            pose = BackFrom(target, held, Ease(rise ? Math.Min(1f, back / 0.6f) : back));
         }
         else if (_haveLast && held && now - _lastEnd < 0.3f)
         {
@@ -1604,6 +1812,8 @@ internal static partial class Combo
                       && TipDepth(pose, out _outDepth);
         _outDepthFrame = Time.frameCount;
         Driving = true;
+        LetGo = false;
+        Down = 0f;
         SlotPos = pose.Slot;
         SlotRot = pose.Rot;
         Twist = pose.Twist;
@@ -1632,64 +1842,129 @@ internal static partial class Combo
     }
 
     /// <summary>
-    /// The perfect-parry swing at this moment, if one is playing: into the contact pose, a fast sweep out to the
-    /// right (through the sweep key, the hand arcing round her shoulder), a moment held out there, then back - to
-    /// the guard's place in front of her while blocking, else to the rest pose.
+    /// The perfect-parry swing at this moment, if one is playing (ParryPath), back to the guard's place in front of her
+    /// while blocking, else to the rest pose. (1.5.8) The Sabre and the Katana have two: a second parry soon after the first swings back
+    /// the other way, the third is the first swing again, and so on; each starts from where the one before has the sabre.
     /// </summary>
     private static bool ParrySwing(in Poses orig, out Key pose)
     {
         pose = default;
         if (!Plugin.ParryFlick.Value) return false;
-        float t = Time.unscaledTime - Parry.LastParry;
-        if (t < 0f || t > ParryTotal) return false;
+        bool katana = Block.KatanaInHand, sabre = !katana && Block.SabreInHand, two = katana || sabre;
         var rest = Home(orig);
-        bool katana = Block.KatanaInHand;
-        // (1.39.0, the user's wish) The Sabre's swing starts in its guard: its contact is the guard's pose (1.39.1: or a
-        // pose of its own, made in the editor: ParryFromGuard off).
-        bool sabre = !katana && Block.SabreInHand;
         if (Parry.LastParry != _parryFor) // a new parry: it starts from where the sword is (the Katana's own guard)
         {
+            float since = Parry.LastParry - _parryFor;
             _parryFor = Parry.LastParry;
-            _parryFrom = katana && _haveLast ? _last : sabre ? SabreGuardKey(Block.GuardRaised) : rest;
+            bool shown = two && Time.frameCount - _parryFrame <= 1;
+            // (One more parry while she is still cutting: that swing goes on.)
+            if (!shown || Parry.LastParry - _parryAt >= ParryIn + ParrySnap)
+            {
+                _parryFrom = shown ? _parryShown : two && _haveLast ? _last
+                           : !sabre ? rest : AsShown(out var drawn) ? drawn : SabreGuardKey(Block.GuardRaised);
+                _parryAt = Parry.LastParry;
+                _parrySide = default;
+                _parryLet = _letBefore;
+                _parry2 = two && !_parry2 && since <= FollowUpWithin;
+                if (_parry2 && _followUps++ < 5)
+                    Plugin.L.LogInfo($"Combo: the follow-up parry, {since:0.00} s after the one before, from {(shown ? "its swing" : "the guard")}.");
+            }
         }
-        var contact = sabre && ParryFromGuard ? SabreGuardKey() : ToKey(ParryKeysNow, 0, 0);
-        var sweep = ToKey(ParryKeysNow, 0, 1);
-        var outKey = ToKey(ParryKeysNow, 0, 2);
-        var settle = ToKey(ParryKeysNow, 0, 3);
-        if (t < ParryIn)
+        float t = Time.unscaledTime - _parryAt;
+        if (t < 0f || t > ParryTotal) return false;
+        // (1.5.8) Clicked meanwhile: the game strikes at once, and the cut goes on from where the parry has brought the sabre,
+        // as soon as its swing is through. (That cut wasn't shown at all.)
+        bool strikes = Refs.Shooter.isSwinging;
+        if (two && !strikes) _swinging = false; // (a cut from before the parry is over)
+        if (two && strikes && !_swinging && !Refs.Shooter.stab && !Block.Blocking && t >= ParryIn + ParrySnap)
         {
-            pose = Blend(_parryFrom, contact, Ease(t / ParryIn));
-            return true;
+            _parryAt = -10f;
+            return false;
         }
-        t -= ParryIn;
-        if (t < ParrySnap)
+        // (1.5.8) Not blocking any more: straight down from where the swing ends.
+        if (sabre && !Block.Blocking && t * ParrySpeedNow >= ParryOut(SecondParry) && LetDown(DownAfterParry))
         {
-            float e = 1f - (1f - t / ParrySnap) * (1f - t / ParrySnap) * (1f - t / ParrySnap); // fast out, easing in
-            pose = e < 0.45f ? Blend(contact, sweep, e / 0.45f) : Blend(sweep, outKey, (e - 0.45f) / 0.55f);
-            return true;
+            _riposteUntil = _parryAt + ParryTotal;
+            _parryAt = -10f;
+            return false;
         }
-        t -= ParrySnap;
-        if (t < ParryHold)
+        // (The Katana: the block key let go on the way back up into her guard: down from there, as out of the guard.)
+        if (katana && !Block.Blocking && _parryUp)
         {
-            pose = Blend(outKey, settle, Ease(t / ParryHold));
-            return true;
+            _riposteUntil = _parryAt + ParryTotal;
+            _parryAt = -10f;
+            _parryUp = false;
+            _lastEnd = Time.time;
+            return false;
         }
-        t -= ParryHold;
-        var home = !Block.Blocking ? rest : katana && !Iai.Sheathed ? KatanaGuardPose() : sabre ? SabreGuardKey() : Blend(rest, contact, 0.6f);
-        pose = Blend(settle, home, Ease(Math.Min(1f, t / ParryBack)));
+        var home = sabre ? SabreGuardKey(Block.GuardRaised) // (her guard as far as it's up)
+                 : !Block.Blocking ? rest : katana && !Iai.Sheathed ? KatanaGuardPose() : Blend(rest, ToKey(ParryKeysNow, 0, 0), 0.6f);
+        // (1.5.8) The way back goes on from how it was shown last: letting go of the block key or pressing it again
+        // under way (for the next parry) moves home, and from where the swing settled the blade would jump round to it.
+        t *= ParrySpeedNow;
+        float back = Ease(Mathf.Clamp01((t - ParryOut(SecondParry)) / ParryBack0));
+        pose = two && _parryBack > 0f && back >= _parryBack ? ParryHome(SecondParry, _parryShown, home, _parryBack, back)
+                                                              : ParryPath(SecondParry, _parryFrom, home, t);
+        _parryBack = back;
+        _parryUp = back > 0f && Block.Blocking;
+        if (sabre) Letting = Math.Max(back, _parryLet * (1f - Ease(Mathf.Clamp01(t / (SecondParry ? Parry2In0 : ParryIn0)))));
+        _parryShown = pose;
+        _parryFrame = Time.frameCount;
         return true;
     }
 
     /// <summary>
-    /// (1.39.0) The Sabre's guard as a pose, raised e of the way (1 = all the way): where Block puts the sabre (the game's
-    /// hold moved and turned by GuardPlace / GuardTurn), turned round its length in her hand by its blade twist (about
-    /// her hand, which doesn't turn with it, as Block.GuardGrip does), with its grip in her hand and its fingers. The
+    /// The parry swing (or the follow-up, the second one) t seconds in at its usual speed: into the contact pose, a
+    /// fast sweep out to the side (through the sweep key, the hand arcing round her shoulder), a moment held out there,
+    /// then back home (the follow-up round in front of her, over its way-back pose).
+    /// </summary>
+    private static Key ParryPath(bool second, in Key from, in Key home, float t)
+    {
+        var keys = second ? Parry2KeysNow : ParryKeysNow;
+        float inTime = second ? Parry2In0 : ParryIn0, snap = second ? Parry2Snap0 : ParrySnap0;
+        // (1.39.0, the user's wish) The Sabre's swing starts in its guard: its contact is the guard's pose (1.39.1: or a
+        // pose of its own, made in the editor: ParryFromGuard off).
+        bool guard = !second && ParryFromGuard && !Block.KatanaInHand && Block.SabreInHand;
+        var contact = guard ? SabreGuardKey() : ToKey(keys, 0, 0);
+        if (t < inTime) return Blend(from, contact, Ease(t / inTime), ref _parrySide);
+        t -= inTime;
+        var outKey = ToKey(keys, 0, 2);
+        if (t < snap)
+        {
+            float u = 1f - t / snap, e = 1f - u * u * u; // fast out, easing in
+            var sweep = ToKey(keys, 0, 1);
+            return e < 0.45f ? Blend(contact, sweep, e / 0.45f) : Blend(sweep, outKey, (e - 0.45f) / 0.55f);
+        }
+        t -= snap;
+        var settle = ToKey(keys, 0, 3);
+        return t < ParryHold0 ? Blend(outKey, settle, Ease(t / ParryHold0))
+                              : ParryHome(second, settle, home, 0f, Ease(Math.Min(1f, (t - ParryHold0) / ParryBack0)));
+    }
+
+    /// <summary>
+    /// The parry swing's way back, from a pose that far (0..1) along it to further along: straight home, or the follow-up in
+    /// a curve past its way-back pose.
+    /// </summary>
+    private static Key ParryHome(bool second, in Key at, in Key home, float from, float to)
+    {
+        float step = from < 1f ? (to - from) / (1f - from) : 1f; // (the part of what's left)
+        if (!second) return Blend(at, home, step);
+        var way = ToKey(Parry2KeysNow, 0, 4);
+        if (from > 0f) way = Blend(way, home, from);
+        return Blend(Blend(at, way, step), Blend(way, home, step), step);
+    }
+
+    /// <summary>Seconds until a parry swing's way back begins (at its usual speed).</summary>
+    private static float ParryOut(bool second) => (second ? Parry2In0 + Parry2Snap0 : ParryIn0 + ParrySnap0) + ParryHold0;
+
+    /// <summary>
+    /// (1.39.0) The Sabre's guard as a pose, raised e of the way (1 = all the way): where Block puts the sabre (GuardSlot),
+    /// turned round its length by its blade twist, as it sits in her hand there (Block.GuardGrip), and its fingers. The
     /// parry swing's contact.
     /// </summary>
     private static Key SabreGuardKey(float e = 1f)
     {
-        var rot = Quaternion.Euler(_gameEuler + Block.GuardTurn * e);
-        var slot = RestSlot() - Block.GuardPlace * e; // (the game puts the slot at its base minus the pose's place)
+        GuardSlot(e, out var slot, out var rot);
         float twist = GuardTwist * e;
         if (twist != 0f)
         {
@@ -1698,51 +1973,206 @@ internal static partial class Combo
             slot = grip - rot * GripLocalNow;
         }
         var c = MoveCurl[SabreGuard - SabreSlash1][0];
-        GuardInHand(e, out var gp, out var gt, out float gw);
+        GuardInHand(e, out var gp, out var gt);
         return new Key
         {
             Slot = slot, Rot = rot,
             CurlR = c[0] * e, CurlR2 = c[1] * e, CurlL = c[2] * e, CurlL2 = c[3] * e,
-            SGrip = gp, SGripTurn = gt, SGripTwist = gw,
+            SGrip = gp, SGripTurn = gt,
         };
     }
 
     /// <summary>
     /// (1.39.2) How the Sabre sits in her hand in its guard, e of the way, as the pose's in-hand lines (Swing.Place): from
-    /// her hand as the guard draws it (Block.GuardHand: the change from Carry's grip), else the editor's guard lines and
-    /// its twist (about her hand, which stays).
+    /// her hand as the guard draws it (Block.GuardHand: the change from Carry's grip), else the editor's guard lines.
     /// </summary>
-    private static void GuardInHand(float e, out Vector3 place, out Vector3 turn, out float twist)
+    private static void GuardInHand(float e, out Vector3 place, out Vector3 turn)
     {
-        if (Block.GuardHand(out var mPos, out var mRot) && Carry.Grip(out var gPos, out var gRot))
+        // (Noted while her arm didn't reach the grip, crouching or running, it says nothing: 1.5.8, her hand hopped at the end.)
+        if (!Block.GuardHand(out var mPos, out var mRot) || !InHand(mPos, mRot, out place, out turn)
+            || (place - Block.GuardGripPlace).sqrMagnitude > 0.0009f)
         {
-            var sf = gRot * SwordFrame;
-            var q = mRot * Quaternion.Inverse(gRot);
-            place = Quaternion.Inverse(sf) * (Quaternion.Inverse(q) * mPos - gPos) * e;
-            var eu = (Quaternion.Inverse(sf) * q * sf).eulerAngles;
-            turn = new Vector3(Wrap180(eu.x), Wrap180(eu.y), Wrap180(eu.z)) * e;
-            twist = 0f;
-            return;
+            place = Block.GuardGripPlace;
+            turn = Block.GuardGripTurn;
         }
-        place = Block.GuardGripPlace * e;
-        turn = Block.GuardGripTurn * e;
-        twist = GuardTwist * e;
+        place *= e;
+        turn *= e;
     }
 
-    private static Vector3 _gameEuler; // the game's own turn of the weapon at rest, this frame (Drive)
+    /// <summary>The weapon slot in her hand bone's frame as a pose's in-hand lines (moved and turned from Carry's grip).</summary>
+    private static bool InHand(Vector3 pos, Quaternion rot, out Vector3 place, out Vector3 turn)
+    {
+        place = turn = Vector3.zero;
+        if (!Carry.Grip(out var gPos, out var gRot)) return false;
+        var sf = gRot * SwordFrame;
+        var q = rot * Quaternion.Inverse(gRot);
+        place = Quaternion.Inverse(sf) * (Quaternion.Inverse(q) * pos - gPos);
+        var eu = (Quaternion.Inverse(sf) * q * sf).eulerAngles;
+        turn = new Vector3(Wrap180(eu.x), Wrap180(eu.y), Wrap180(eu.z));
+        return true;
+    }
+
+    /// <summary>
+    /// (1.5.8) The Sabre (or the hook) as it was shown last frame out of the combo's hands: in the guard, in the carry, or on
+    /// the way from one hold into another; her body as far as it's still turned. A move that starts goes on from there.
+    /// </summary>
+    private static bool AsShown(out Key key)
+    {
+        key = default;
+        if (!Swing.LastShown(out var slot, out var rot, out var place, out var turn, out float twist, out float lean, out var weight,
+                             out float viewTurn, out float straight)) return false;
+        var c = MoveCurl[(Block.HookDrawn ? HookRest : Block.GuardRaised > 0.5f ? SabreGuard : SabreCarry) - SabreSlash1][0];
+        var t = turn.eulerAngles;
+        key = new Key
+        {
+            Slot = slot, Rot = rot, SGrip = place, SGripTurn = new Vector3(Wrap180(t.x), Wrap180(t.y), Wrap180(t.z)),
+            Twist = twist, Lean = lean, Lunge = weight.x, Dip = weight.y, Side = weight.z, ViewTurn = viewTurn, Straight = straight,
+            CurlR = c[0], CurlR2 = c[1], CurlL = c[2], CurlL2 = c[3],
+        };
+        return true;
+    }
+
+    /// <summary>(1.5.8) The sword in the guard Block shows, on its way down.</summary>
+    private static bool Lowered(out Key key)
+    {
+        if (!Block.TwoHandedDrawn) return AsShown(out key);
+        key = StalGuardKey(Block.GuardRaised);
+        Knocked(ref key);
+        return true;
+    }
+
+    // (1.5.8) Blocking out of a cut, or with the Sabre at her side: from there over into her guard, which Block shows from
+    // then on. (The combo used to let go of it at once: it jumped round, and what was left of the game's own swing showed in
+    // the guard; and from her side the sabre flipped over as the carry let go.) The block key let go meanwhile: down again.
+    // The Sword of Stalingrad out of a cut the same way, back into its stance if the key is let go.
+    private static Key _coverFrom;
+    private static float _coverT, _coverTime = StabToGuard; // 0..1, and how long it takes (seconds)
+    private static int _coverFrame = -10;        // the last frame it was shown in
+
+    /// <summary>(1.5.8) The Sabre or the Sword of Stalingrad is on its way into its guard just now.</summary>
+    internal static bool ToGuard => _coverFrame == Time.frameCount;
+
+    /// <summary>(1.5.8) ... or was until last frame, or a cut begins out of the Sword of Stalingrad's guard.</summary>
+    internal static bool NearGuard => Time.frameCount - _coverShown <= 1 || UpBlade > 0f;
+
+    private static int _coverShown = -10; // the last frame it was shown in, whatever came after
+
+    private static bool _coverUp;
+
+    private static bool CutToGuard(PlayerShootScript s, bool blocked, out Key pose)
+    {
+        pose = default;
+        bool stal = Block.TwoHandedDrawn;
+        if (!stal && !Block.SabreInHand) return false;
+        bool on = Time.frameCount - _coverFrame <= 1, up = Block.Blocking;
+        if (on && !up && LetDown(Carry.OutOfGuard)) return false; // (straight down, not up into the game's hold first)
+        Key carried = default;
+        bool atSide = !on && up && !_haveLast && Carry.LastCarry(out _, out _) && AsShown(out carried);
+        bool starts = on ? up != _coverUp : blocked && (_haveLast || atSide); // (up into the guard, or the key let go again: from where it is)
+        if (!starts && (!on || (_coverT >= 1f && !s.isSwinging && !s.meleeAttack))) return false;
+        var guard = stal ? StalGuardKey(up ? 1f : 0f) : SabreGuardKey(up ? 1f : 0f);
+        if (starts)
+        {
+            _coverFrom = atSide ? carried : _last;
+            _coverT = 0f;
+            _coverSide = default;
+            _coverUp = up;
+            _coverLet = _letBefore;
+            // (The big sword takes longer over a long way: it turns no faster than when her guard goes up from the stance.)
+            _coverTime = StabToGuard * (stal ? Math.Max(1f, Quaternion.Angle(_coverFrom.Rot, guard.Rot) / 110f) : 1f);
+        }
+        _coverFrame = _coverShown = Time.frameCount;
+        _coverT = Math.Min(1f, _coverT + Time.unscaledDeltaTime / _coverTime);
+        pose = Straight(_coverFrom, guard, Ease(_coverT), true, ref _coverSide, stal); // (the big sword in an arc round her body)
+        Knocked(ref pose);
+        Letting = Mathf.Lerp(_coverLet, 1f, Ease(_coverT));
+        return true;
+    }
+
+    /// <summary>
+    /// (1.5.8) How far (0..1) her elbow is where the game has it, not the combo (Swing.Place): over to there on the way into
+    /// the Sabre's guard, and from there as a parry starts. (It hopped, in first person her whole forearm swung over.)
+    /// </summary>
+    public static float Letting { get; private set; }
+    private static float _letBefore = 1f, _coverLet, _parryLet; // last frame's (1 = the combo didn't have her arm), and where each started
+
+    /// <summary>The knock of a blocked hit (Block.Kick) on a guard the combo shows.</summary>
+    private static void Knocked(ref Key pose)
+    {
+        if (!Block.Kick(out var kickPos, out var kickEuler)) return;
+        pose.Slot -= kickPos; // (pose space: the game subtracts pose positions from the slot)
+        pose.Rot = Quaternion.Euler(pose.Rot.eulerAngles + kickEuler);
+    }
+
+    private static Vector3 _gameEuler, _gameStart; // the game's own turn of the weapon at rest and at its swing's start, this frame (Drive)
+    private static float _gamePart;                // ... and how far it blends toward that start (0.05 at rest, never 0)
+
+    /// <summary>
+    /// (1.5.8) Where the game puts the slot in the Sabre's guard, before its blade twist: its hold moved and turned by
+    /// GuardPlace / GuardTurn, blended toward its own swing's start as always (left out before, so the sabre hopped where a
+    /// parry swing ended in the guard). The Sword of Stalingrad's: from its stance.
+    /// </summary>
+    private static void GuardSlot(float e, out Vector3 slot, out Quaternion rot)
+    {
+        bool stal = Block.TwoHandedDrawn;
+        var place = stal ? Vector3.Lerp(Block.StalHoldPlace, Block.StalGuardPlace, e) : Block.GuardPlace * e;
+        var turn = stal ? Vector3.Lerp(Block.StalHoldTurn, Block.StalGuardTurn, e) : Block.GuardTurn * e;
+        slot = RestSlot() - place * (1f - _gamePart); // (the game puts the slot at its base minus the pose's place)
+        rot = Quaternion.Euler(Vector3.Lerp(_gameEuler + turn, _gameStart, _gamePart));
+    }
+
+    /// <summary>
+    /// (1.5.8) The Sword of Stalingrad's guard as a pose, raised e of the way from its stance: where Block puts the sword, her
+    /// hands on it as Block.StalGrip has them (her left one up the blade), her elbows and fingers.
+    /// </summary>
+    private static Key StalGuardKey(float e)
+    {
+        GuardSlot(e, out var slot, out var rot);
+        var c = MoveCurl[StalGuard - SabreSlash1][0];
+        var key = new Key
+        {
+            Slot = slot, Rot = rot, UpBlade = e,
+            CurlR = Vector3.Lerp(StalHoldCurl[0], c[0], e), CurlR2 = Vector3.Lerp(StalHoldCurl[1], c[1], e),
+            CurlL = Vector3.Lerp(StalHoldCurl[2], c[2], e), CurlL2 = Vector3.Lerp(StalHoldCurl[3], c[3], e),
+            Elbows = Vector3.Lerp(StalHoldElbows, StalGuardElbows, e),
+        };
+        // (Her right hand moved or turned on the hilt in the guard, in the Melee Editor: as the pose's in-hand lines.)
+        if (Block.GuardMoves(false) && Carry.Grip(out var gPos, out var gRot))
+        {
+            var hand = Quaternion.Inverse(gRot);
+            var at = hand * -gPos;
+            Block.GuardHold(false, e, ref at, ref hand);
+            InHand(Quaternion.Inverse(hand) * -at, Quaternion.Inverse(hand), out key.SGrip, out key.SGripTurn);
+        }
+        return key;
+    }
+
+    /// <summary>(1.5.8) How far her left hand is up the blade in this frame's pose (0..1).</summary>
+    internal static float UpBlade => _curlFrame == Time.frameCount ? _curl.UpBlade : 0f;
+
+    /// <summary>
+    /// (1.5.8) The guard, e of the way up, takes the Sabre over from the combo (a parry swing or a stab let go of it last
+    /// frame): the slot without the guard's blade twist, about her hand. The game follows on from where the slot was, and
+    /// Block.GuardGrip turns it round again: with the twist still in it, the sabre hopped aside and slid back.
+    /// </summary>
+    public static void IntoGuard(Transform slot, float e)
+    {
+        if (Time.frameCount - _curlFrame != 1 || !Util.Alive(slot)) return;
+        var rot = slot.localRotation;
+        var grip = slot.localPosition + rot * GripLocalNow;
+        slot.localPosition = grip - Quaternion.AngleAxis(-GuardTwist * e, rot * _bladeLocal) * rot * GripLocalNow;
+    }
 
     /// <summary>
     /// (1.39.1) The Sabre's guard as a key of the parry swing (ToKey turned round), for the editor to show as the contact's
     /// lines and to start a contact of the user's own from: her hand where the guard has it (from her right shoulder, in
     /// her chest as the game turns it: the key's turn is the stance's, so ToKey turns her body no further), the blade
-    /// where it points. Lines: the guard's fingers, the blade twist that gives its edge, and the sabre in her hand (the
-    /// guard turns the sabre round its length in her still hand; a pose's twist turns her hand too, so that turn goes
-    /// into "Turn in hand", with "Sabre in hand" turned back by it).
+    /// where it points. Lines: the guard's fingers, the blade twist that gives its edge, and the sabre in her hand.
     /// </summary>
     private static void GuardAsContact(out BodyKey key, out Vector3[] lines)
     {
-        var rot = Quaternion.Euler(_gameEuler + Block.GuardTurn);
-        var grip = RestSlot() - Block.GuardPlace + rot * GripLocalNow; // (the guard's twist turns the sabre round this)
+        GuardSlot(1f, out var slot, out var rot);
+        var grip = slot + rot * GripLocalNow; // (the guard's twist turns the sabre round this)
         float w = GuardTwist;
         if (w != 0f) rot = Quaternion.AngleAxis(w, rot * _bladeLocal) * rot;
         var look = Quaternion.Inverse(_frame) * rot
@@ -1761,10 +2191,7 @@ internal static partial class Combo
         lines = new Vector3[8];
         for (int i = 0; i < 4; i++) lines[i] = g[i];
         lines[4] = new Vector3(Wrap180(twist), 0f, 0f);
-        GuardInHand(1f, out var gp, out var gt, out float gw); // (1.39.2: as the guard draws her hand)
-        lines[6] = Quaternion.AngleAxis(-gw, Vector3.up) * gp;
-        var t = (Quaternion.Euler(gt) * Quaternion.AngleAxis(gw, Vector3.up)).eulerAngles;
-        lines[7] = new Vector3(Wrap180(t.x), Wrap180(t.y), Wrap180(t.z));
+        GuardInHand(1f, out lines[6], out lines[7]); // (1.39.2: as the guard draws her hand)
     }
 
     private static BodyKey GuardContactKey()
@@ -1794,7 +2221,9 @@ internal static partial class Combo
     // (1.39.3, the user's wish) Which way a pose's edge leads comes from its neighbours' blades (ToKey); for the Sabre's
     // slashes and parry swing from the mod's own keys, so changing one pose in the editor doesn't turn the next.
     private static BodyKey[] LeadKeys(BodyKey[] keys) =>
-        ReferenceEquals(keys, Hits) ? SabreDefaults : ReferenceEquals(keys, ParryKeys) ? ParryLead : keys;
+        ReferenceEquals(keys, Hits) ? SabreDefaults : ReferenceEquals(keys, ParryKeys) ? ParryLead
+        : ReferenceEquals(keys, Parry2Keys) ? Parry2Lead
+        : ReferenceEquals(keys, KatanaParryKeys) ? KatanaParryLead : ReferenceEquals(keys, KatanaParry2Keys) ? KatanaParry2Lead : keys;
 
     private static float Wrap180(float a)
     {
@@ -1804,8 +2233,13 @@ internal static partial class Combo
         return a;
     }
 
-    private static float _parryFor = -10f; // the parry (Parry.LastParry) the swing's start was noted for
-    private static Key _parryFrom;
+    private static bool _parryUp; // the swing's on its way back up into the guard
+    private static float _parryFor = -10f; // the last parry (Parry.LastParry) the swing knows of
+    private static float _parryAt = -10f;  // when the swing under way (or the last one) began
+    private static bool _parry2;           // ... it's the follow-up
+    private static Key _parryFrom, _parryShown; // where it began, and how it was shown last
+    private static float _parryBack;       // how much of its way back is done (0..1)
+    private static int _parryFrame = -10, _followUps;
 
     // ------------------------------------------------------------------ the hook's cord (HookCord)
 
@@ -1850,7 +2284,7 @@ internal static partial class Combo
         {
             // From wherever the arm is: the last pose shown, else the low carry (the hook was down by her side).
             if (_hookHaveLast) _hookFrom = _hookLast;
-            else if (Carry.LastCarry(out var carryPos, out var carryRot)) _hookFrom = new Key { Slot = carryPos, Rot = carryRot };
+            else if (Carry.LastCarry(out _, out _) && AsShown(out var carried)) _hookFrom = carried;
             else _hookFrom = rest;
             _hookArm = arm;
         }
@@ -1914,6 +2348,11 @@ internal static partial class Combo
             _speed = melee.SwingSpeed;
             Plugin.L.LogInfo($"Combo: the sabre's own swing speed is {_speed:F2}.");
         }
+        if (Attack.Stabbing) // the Sabre's stab: the strike lasts as long as its dash
+        {
+            melee.SwingSpeed = StabDash.SwingSpeed(Refs.Shooter);
+            return;
+        }
         float strength = Math.Clamp(Plugin.ClickStrength.Value, 0.05f, 1f);
         float cut = _step == PlungeStep ? PlungeCut : _step == DrawStep ? DrawCut / Plugin.Speed : Plugin.CutTime.Value / Plugin.Speed;
         melee.SwingSpeed = 1f / (cut * (1f + strength));
@@ -1949,6 +2388,7 @@ internal static partial class Combo
                              $"{along:F2} m from the hilt, {(Util.Alive(hs) ? "can be hurt" : "can't be hurt")}, " +
                              $"touched {melee.objectsTouched} so far this strike, sharp {Util.Alive(melee.attachedRb) && melee.attachedRb.detectCollisions}.");
         }
+        if (GameStab) return false; // the Sabre's stab: every contact is the game's
         if (collision.contactCount <= 0 || Util.Alive(collision.rigidbody)) return false;
         var other = collision.collider;
         if (!Util.Alive(other) || Util.Alive(other.GetComponentInParent<HealthScript>())) return false;
@@ -1970,7 +2410,7 @@ internal static partial class Combo
     {
         float speed = Plugin.Speed;
         if (Math.Abs(speed - 1f) < 0.001f || !Plugin.Enabled.Value || !Attack.ClickMode) return;
-        if (!s.meleeAttack || s.isSwinging || s.swingTimer <= 0f) return;
+        if (!s.meleeAttack || s.isSwinging || s.swingTimer <= 0f || s.stab) return; // (a stab recovers at the game's rate)
         var sabre = Block.DrawnSabre();
         if (sabre is null) return;
         s.swingTimer -= 3f * Time.fixedDeltaTime * (speed - 1f); // below 0 the game ends the recovery next step
@@ -2146,8 +2586,11 @@ internal static partial class Combo
             if (step == DrawStep && i == 0) at = NotoAtSheath; // (the draw cut's wind-up: her body at the sheath)
         }
         else if (ReferenceEquals(keys, DashKeys)) move = EditDash;
+        else if (ReferenceEquals(keys, KatanaParryKeys)) move = KatanaParry; // (1.5.8)
+        else if (ReferenceEquals(keys, KatanaParry2Keys)) move = KatanaParry2;
         else if (ReferenceEquals(keys, Hits) && Block.SabreInHand && k / 4 <= 1) move = SabreSlash1 + k / 4; // (1.28.0)
         else if (ReferenceEquals(keys, ParryKeys) && Block.SabreInHand) move = SabreParry;
+        else if (ReferenceEquals(keys, Parry2Keys) && Block.SabreInHand) move = SabreParry2; // (1.5.8)
         else if (ReferenceEquals(keys, TwoHandedHits) && Block.TwoHandedDrawn && k / 4 <= 2) move = StalSlash1 + k / 4; // (1.29.0)
         else if (ReferenceEquals(keys, HookHits) && Block.HookDrawn && k / 4 <= 1) move = HookSlash1 + k / 4;
         return ToKey(key, sweep, move, at);
@@ -2197,14 +2640,13 @@ internal static partial class Combo
     /// (1.38.0) This frame's Sabre pose's own grip: the sabre moved (metres) and turned (degrees) in her hand, in its own
     /// frame, and her elbow's swing (degrees); false when the combo didn't pose the Sabre.
     /// </summary>
-    internal static bool PoseSabreGrip(out Vector3 place, out Vector3 turn, out float elbow, out float twist)
+    internal static bool PoseSabreGrip(out Vector3 place, out Vector3 turn, out float elbow)
     {
-        bool on = _curlFrame == Time.frameCount && (Block.SabreInHand || Block.HookDrawn); // (the hook's 1.41.0)
+        bool on = _curlFrame == Time.frameCount && (Block.SabreInHand || Block.HookDrawn || UpBlade > 0f); // (the hook's 1.41.0)
         place = on ? _curl.SGrip : Vector3.zero;
         turn = on ? _curl.SGripTurn : Vector3.zero;
         elbow = on ? _curl.Elbows.x : 0f;
-        twist = on ? _curl.SGripTwist : 0f; // (1.39.0: round its length in her hand)
-        return on && (place.sqrMagnitude > 0f || turn.sqrMagnitude > 0f || elbow != 0f || twist != 0f);
+        return on && (place.sqrMagnitude > 0f || turn.sqrMagnitude > 0f || elbow != 0f);
     }
 
     /// <summary>This frame's Katana pose's own sheath place and turn (from where it rests); false when not posed.</summary>
@@ -2280,9 +2722,53 @@ internal static partial class Combo
     /// Between two poses: the sword hand swings round her shoulder (direction turned, distance changed evenly), so
     /// her arm moves in an arc instead of the hand sliding straight across; the blade turns evenly.
     /// </summary>
-    private static Key Blend(Key a, Key b, float t)
+    private static Key Blend(Key a, Key b, float t) => Blend(a, b, t, Quaternion.Slerp(a.Rot, b.Rot, t));
+
+    /// <summary>
+    /// (1.5.8) From a cut's end (t = 1) back to target: her usual hold, or the next cut's wind-up once that is wanted. With the
+    /// Sword of Stalingrad this is about half a turn, and a click on the way moved target past it, so the sword flipped over
+    /// (up to 177 degrees in one frame). While she has hardly left the cut's end she takes the short way to where she is
+    /// going now, after that she stays on the way she is on.
+    /// </summary>
+    private static Key BackFrom(Key target, bool next, float t)
     {
-        var rot = Quaternion.Slerp(a.Rot, b.Rot, t);
+        if (Block.TwoHandedDrawn && t > 0.95f)
+        {
+            _backSide = default;
+            Round((next ? Build(NextStep(_step)).Wind : target).Rot, _from.Rot, t, ref _backSide);
+        }
+        return Blend(target, _from, t, ref _backSide);
+    }
+
+    private static Key Blend(Key a, Key b, float t, ref WayRound side) => Blend(a, b, t, Round(a.Rot, b.Rot, t, ref side));
+
+    /// <summary>The way round a turn from one pose to another began to go, and the last frame it did (default: not begun).</summary>
+    private struct WayRound
+    {
+        public Quaternion Turn;
+        public int Frame;
+    }
+
+    private static WayRound _windSide, _coverSide, _parrySide, _stabSide, _nextSide, _backSide;
+
+    /// <summary>
+    /// (1.5.8) From one turn to another, always round the side it began on (the short way then). Near half a turn the short
+    /// way changes sides when an end moves a little, and the sabre flipped over. (All but the Katana, that takes the short way.)
+    /// </summary>
+    private static Quaternion Round(Quaternion a, Quaternion b, float t, ref WayRound side)
+    {
+        var q = Quaternion.Inverse(a) * b;
+        bool begun = side.Frame > 0 && Time.frameCount - side.Frame <= 1 && !Block.KatanaInHand;
+        if (begun ? Quaternion.Dot(q, side.Turn) < 0f : q.w < 0f) q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+        side.Turn = q;
+        side.Frame = Time.frameCount;
+        var axis = new Vector3(q.x, q.y, q.z);
+        float s = axis.magnitude;
+        return s < 1e-6f ? a : a * Quaternion.AngleAxis(2f * MathF.Atan2(s, q.w) * Mathf.Rad2Deg * t, axis / s);
+    }
+
+    private static Key Blend(Key a, Key b, float t, Quaternion rot)
+    {
         var c = Origin + _frame * _shoulderV; // her right shoulder in the weapons' frame
         var hand = c + Vector3.Slerp(a.Slot + a.Rot * _gripLocal - c, b.Slot + b.Rot * _gripLocal - c, t);
         return Mix(a, b, t, hand - rot * _gripLocal, rot);
@@ -2313,7 +2799,14 @@ internal static partial class Combo
         Glue = Mathf.Lerp(a.Glue, b.Glue, t),
         SGrip = Vector3.Lerp(a.SGrip, b.SGrip, t),
         SGripTurn = Vector3.Lerp(a.SGripTurn, b.SGripTurn, t),
-        SGripTwist = Mathf.Lerp(a.SGripTwist, b.SGripTwist, t),
+        FootL = PartOf(a.FootL, a.Stride, b.FootL, b.Stride, t),
+        FootR = PartOf(a.FootR, a.Stride, b.FootR, b.Stride, t),
+        FeetOut = PartOf(a.FeetOut, a.Stride, b.FeetOut, b.Stride, t),
+        HiltTilt = PartOf(a.HiltTilt, a.TwoHands, b.HiltTilt, b.TwoHands, t),
+        Stride = Mathf.Lerp(a.Stride, b.Stride, t),
+        TwoHands = Mathf.Lerp(a.TwoHands, b.TwoHands, t),
+        Straight = Mathf.Lerp(a.Straight, b.Straight, t),
+        UpBlade = Mathf.Lerp(a.UpBlade, b.UpBlade, t),
     };
 
     private static float Ease(float t) => t * t * (3f - 2f * t);

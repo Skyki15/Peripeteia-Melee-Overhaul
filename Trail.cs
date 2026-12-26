@@ -62,7 +62,7 @@ internal static class Trail
         var sabre = Block.DrawnSabre();
         var slot = cp.WeaponSlot;
         Vector3 tipLocal = default, handLocal = default;
-        bool emit = Plugin.Enabled.Value && Plugin.TrailEnabled.Value && sabre is not null && Util.Alive(s)
+        bool emit = Plugin.Enabled.Value && Plugin.TrailEnabled.Value && sabre is not null && Util.Alive(s) && !Combo.GameStab
                     && (s.isSwinging || Combo.Cutting || Combo.ParryCutting || Combo.SpecialCutting) && Util.Alive(slot) && Carry.TipInSlot(out tipLocal) && Carry.GripInSlot(out handLocal);
         if (emit)
         {

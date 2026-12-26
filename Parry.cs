@@ -23,6 +23,12 @@ namespace MeleeOverhaul;
 /// (not a perfect parry) glances off the blade the same way, but in a random direction (within Plugin.RicochetSpread
 /// degrees of straight back along its path, so never back at her) and with its normal damage. It can hit whatever is
 /// that way, enemies included; each shotgun pellet goes its own way.
+///
+/// Energy (1.5.8, the user's wish, 2026-12-25): blocking costs energy, and an enemy killed with a perfect parry gives
+/// some back: 5 percent of the full bar, 10 for a hit to the head (KillEnergy, Plugin.ParryKillBody / ParryKillHead). Ricochets don't.
+///
+/// Full auto (1.5.8, the user's wish, 2026-12-26): only the first bullet of a burst can be parried, with the guard up
+/// before the burst began, and without the parry's swing. That one is for guns that fire single shots (FirstOfBurst).
 /// </summary>
 internal static class Parry
 {
@@ -40,12 +46,13 @@ internal static class Parry
     private static readonly List<Pending> Queue = new();
     private static int _ricochetsLogged;
 
-    /// <summary>When the last perfect parry happened (drives the parry flick).</summary>
+    /// <summary>When the last perfect parry of a single shot happened (drives the parry's swing and the flick).</summary>
     public static float LastParry { get; private set; } = -10f;
 
-    public static void Add(Shoot gun, float range, Vector3 from)
+    /// <summary>A bullet to send back. <paramref name="swing"/>: she swings with it (not against full auto).</summary>
+    public static void Add(Shoot gun, float range, Vector3 from, bool swing)
     {
-        LastParry = Time.unscaledTime;
+        if (swing) LastParry = Time.unscaledTime;
         if (Queue.FindAll(p => !p.Ricochet).Count < MaxPerFrame) Queue.Add(new Pending { Gun = gun, Range = range, From = from });
     }
 
@@ -57,7 +64,63 @@ internal static class Parry
         Queue.Add(new Pending { Gun = gun, Range = range, From = from, Ricochet = true, Away = away.normalized });
     }
 
-    public static void Clear() => Queue.Clear();
+    public static void Clear()
+    {
+        Queue.Clear();
+        Bursts.Clear();
+    }
+
+    // ------------------------------------------------------------------ full auto
+
+    /// <summary>What an automatic gun is firing at the moment.</summary>
+    private sealed class Burst
+    {
+        public float Start;   // its first shot (unscaled, as the block key's time)
+        public float Last;    // its latest shot (game time: slow motion spreads the shots out)
+        public bool Guarded;  // her guard was up already at its first shot
+        public int Met = -1;  // the frame its first bullet reached her blade
+    }
+
+    private const float BurstGap = 0.05f; // this much later than its rate of fire allows, a shot begins a new burst
+    private static readonly Dictionary<IntPtr, Burst> Bursts = new();
+
+    /// <summary>
+    /// The gun fires in full auto (or in bursts), by the game's own mark for the fire mode it is in. Pistols, shotguns,
+    /// the SKS, the Mosin and the like fire single shots.
+    /// </summary>
+    public static bool FullAuto(Shoot gun) => !gun.SemiAuto && !gun.pumpAction;
+
+    /// <summary>Somebody else's gun fires, whether it hits her or not (Patches.ShotPrefix; once for each pellet).</summary>
+    public static void Fired(Shoot gun)
+    {
+        if (!FullAuto(gun)) return;
+        float now = Time.time;
+        if (!Bursts.TryGetValue(gun.Pointer, out var b))
+        {
+            if (Bursts.Count >= 200) Bursts.Clear(); // guns of enemies long gone
+            Bursts[gun.Pointer] = b = new Burst { Last = -10f };
+        }
+        if (now - b.Last > 60f / Math.Max(gun.RateofFire, 60f) + BurstGap)
+        {
+            b.Start = Time.unscaledTime;
+            b.Guarded = Block.Blocking;
+            b.Met = -1;
+        }
+        b.Last = now;
+    }
+
+    /// <summary>
+    /// A bullet has met her blade: may it be a perfect parry? Always, from a gun that fires single shots. In full auto
+    /// only the first one of a burst that gets to her (all its pellets), and only if she pressed block before the burst
+    /// began: raising the guard in the middle of one never parries. Asked once for every blocked bullet.
+    /// </summary>
+    public static bool FirstOfBurst(Shoot gun, float blockStart)
+    {
+        if (!FullAuto(gun)) return true;
+        if (!Bursts.TryGetValue(gun.Pointer, out var b)) return false;
+        if (b.Met < 0) b.Met = Time.frameCount;
+        return b.Met == Time.frameCount && b.Guarded && blockStart <= b.Start;
+    }
 
     /// <summary>Fires the queued reflections and ricochets (called every frame from our Update).</summary>
     public static void Process()
@@ -141,17 +204,20 @@ internal static class Parry
         {
             gun.DMG = boosted;
             gun.owner = Refs.Movement.transform; // the player dealt it (and the shooter isn't skipped as the owner)
+            KillEnergy.Watch(owner);             // who it hits
             gun.shotData(ray, mask, true, 0, range);
         }
         finally
         {
+            KillEnergy.Stop();
             gun.DMG = dmg;
             gun.owner = owner;
         }
 
         Tracer(gun, p.From, end);
         Plugin.L.LogInfo($"Perfect parry: {gun.gameObject.name}'s bullet sent back at {target} for {boosted} damage " +
-                         $"({dmg} x {Plugin.ParryDamage.Value:0.##}).");
+                         $"({dmg} x {Plugin.ParryDamage.Value:0.##}){(FullAuto(gun) ? ", the first of a burst: no swing" : "")}.");
+        KillEnergy.Pay("Perfect parry", Plugin.ParryKillBody.Value, Plugin.ParryKillHead.Value);
     }
 
     /// <summary>What the crosshair points at (for the tracer's end and the log).</summary>

@@ -27,8 +27,8 @@ internal static class Block
     internal static readonly Vector3 SabreGuardPlaceDefault = new(-0.265f, -0.3858f, 0.041f), SabreGuardTurnDefault = new(43.5f, 11.75f, 178f);
     internal static Vector3 GuardPlace = SabreGuardPlaceDefault, GuardTurn = SabreGuardTurnDefault;
     // (1.33.0) How the Sabre sits in her hand in the guard: moved (metres) and turned about her hand (degrees), in the
-    // sword's own frame (Combo.SwordFrame), plus its blade twist (Combo.GuardTwist). The game's IK puts her hand on the
-    // grip, so her hand's IK goal is moved the other way (GuardGrip).
+    // sword's own frame (Combo.SwordFrame); its blade twist (Combo.GuardTwist) turns the sabre and her hand with it. The
+    // game's IK puts her hand on the grip, so her hand's IK goal is moved the other way (GuardGrip).
     internal static readonly Vector3 GuardGripPlaceDefault = new(-0.0005f, 0.0348f, -0.0063f), GuardGripTurnDefault = new(6.5f, 35f, 22.25f); // (1.39.0, the user's)
     internal static Vector3 GuardGripPlace = GuardGripPlaceDefault, GuardGripTurn = GuardGripTurnDefault;
     private static Vector3 _handShift;
@@ -56,8 +56,9 @@ internal static class Block
     /// <summary>IKControl.OnAnimatorIK postfix: her hands on the Stalingrad's hilt as its stance has them (1.40.0).</summary>
     public static void StalGrip(Animator anim)
     {
-        if (Combo.Driving || !TwoHandedDrawn) return;
-        float gu = GuardRaised;
+        bool over = Combo.Driving && Combo.ToGuard; // (1.5.8: on its way out of a cut into the guard)
+        if ((Combo.Driving && !over) || !TwoHandedDrawn) return;
+        float gu = over ? Combo.UpBlade : GuardRaised;
         Vector3 rs = StalRightSlide + StalGuardRightSlide * gu, rt = StalRightTurn + StalGuardRightTurn * gu,
                 ls = StalLeftSlide + StalGuardLeftSlide * gu, lt = StalLeftTurn + StalGuardLeftTurn * gu; // (guard's 1.40.3)
         bool r = rs.sqrMagnitude > 0f || rt.sqrMagnitude > 0f, l = ls.sqrMagnitude > 0f || lt.sqrMagnitude > 0f;
@@ -68,6 +69,7 @@ internal static class Block
             if (r) ShiftGoal(anim, AvatarIKGoal.RightHand, sf, rs, rt);
             if (l) ShiftGoal(anim, AvatarIKGoal.LeftHand, sf, ls, lt);
         }
+        if (over) return; // (her elbows: the pose's own, Swing)
         // (1.40.2) Her elbows: the stance's, easing into the guard's as it goes up (the editor's guard holds it up).
         var el = Vector3.Lerp(Combo.StalHoldElbows, Combo.StalGuardElbows, GuardRaised);
         Swivel(anim, AvatarIKGoal.RightHand, AvatarIKHint.RightElbow, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, el.x);
@@ -88,6 +90,19 @@ internal static class Block
         anim.SetIKHintPositionWeight(hint, 1f);
     }
 
+    /// <summary>(1.5.8) The Stalingrad's guard has that hand somewhere else on the sword than its stance.</summary>
+    internal static bool GuardMoves(bool left) => left ? StalGuardLeftSlide.sqrMagnitude > 0f || StalGuardLeftTurn.sqrMagnitude > 0f
+                                                       : StalGuardRightSlide.sqrMagnitude > 0f || StalGuardRightTurn.sqrMagnitude > 0f;
+
+    /// <summary>(1.5.8) One of her hands in the Stalingrad's slot, from where its stance has it to where its guard has it, e of the way (as StalGrip).</summary>
+    internal static void GuardHold(bool left, float e, ref Vector3 pos, ref Quaternion rot)
+    {
+        var sf = Combo.SwordFrame;
+        var turn = left ? StalLeftTurn : StalRightTurn;
+        pos += sf * ((left ? StalGuardLeftSlide : StalGuardRightSlide) * e);
+        rot = sf * Quaternion.Euler(turn + (left ? StalGuardLeftTurn : StalGuardRightTurn) * e) * Quaternion.Inverse(sf * Quaternion.Euler(turn)) * rot;
+    }
+
     private static void ShiftGoal(Animator anim, AvatarIKGoal goal, Quaternion sf, Vector3 slide, Vector3 turn)
     {
         var q = sf * Quaternion.Euler(turn) * Quaternion.Inverse(sf);
@@ -105,9 +120,12 @@ internal static class Block
 
     public static void NoteGuardHand(Transform slot, Transform hand)
     {
-        if (Combo.Driving || GuardRaised < 0.999f || !SabreInHand || KatanaInHand || TwoHandedDrawn || Dual.Reloading) return;
+        if (!SabreInHand || KatanaInHand || TwoHandedDrawn || Dual.Reloading) return;
         var s = DrawnSabre();
         if (s is null || !Util.Alive(slot) || !Util.Alive(hand)) return;
+        NoteTurn(slot);
+        if (Combo.Driving) return;
+        if (GuardRaised < 0.999f) return;
         var inv = Quaternion.Inverse(hand.rotation);
         _guardHandPos = inv * (slot.position - hand.position);
         _guardHandRot = inv * slot.rotation;
@@ -126,13 +144,49 @@ internal static class Block
         return s is not null && _guardHandFor != IntPtr.Zero && s.Pointer == _guardHandFor;
     }
 
+    // (1.5.8) For the log: the most the Sabre turned from one frame to the next as the guard went up or came down (it used
+    // to flip over there), and whether an attack or a parry had a part in it.
+    private static bool _turnUp, _turnBusy;
+    private static float _turnUntil = -1f, _turnMost, _turnTook;
+    private static Quaternion _turnLast = Quaternion.identity;
+    private static int _turnFrame = -10, _turnLogs;
+
+    private static void NoteTurn(Transform slot)
+    {
+        if (_turnLogs >= 10) return;
+        var rot = slot.localRotation;
+        float now = Time.unscaledTime, turned = Time.frameCount - _turnFrame == 1 ? Quaternion.Angle(_turnLast, rot) : 0f;
+        _turnLast = rot;
+        _turnFrame = Time.frameCount;
+        if (_turnUntil >= 0f)
+        {
+            if (turned > _turnMost)
+            {
+                _turnMost = turned;
+                _turnTook = Time.unscaledDeltaTime;
+            }
+            _turnBusy |= Combo.Driving;
+            if (Blocking == _turnUp && now < _turnUntil) return;
+            _turnUntil = -1f;
+            _turnLogs++;
+            Plugin.L.LogInfo($"Block: the guard went {(_turnUp ? "up" : "down")}{(_turnBusy ? " (with an attack or a parry)" : "")}, " +
+                             $"the sabre turned at most {_turnMost:F0} degrees in one frame ({_turnTook * 1000f:F0} ms).");
+        }
+        if (Blocking == _turnUp) return;
+        _turnUp = Blocking;
+        _turnUntil = now + 0.5f;
+        _turnMost = turned;
+        _turnTook = Time.unscaledDeltaTime;
+        _turnBusy = false;
+    }
+
     /// <summary>How far her right hand's IK goal was moved off the grip this frame (world), for the fingers.</summary>
     public static Vector3 HandShift => _handShiftFrame == Time.frameCount ? _handShift : Vector3.zero;
 
     /// <summary>
     /// IKControl.OnAnimatorIK postfix: the Sabre in its guard sits in her hand as the Sabre editor's guard says. Moving
     /// the sabre by d and turning it by T about her hand is the same, seen from the sabre, as moving her hand by -d and
-    /// turning it by T's inverse; the sabre itself stays where the guard put it.
+    /// turning it by T's inverse; the sabre itself stays where the guard put it, turned round its length by its blade twist.
     /// </summary>
     public static void GuardGrip(IKControl ik, Animator anim)
     {
@@ -147,16 +201,10 @@ internal static class Block
         if (!Util.Alive(target) || !Util.Alive(cp) || !Util.Alive(cp.WeaponSlot)) return;
         float g = Mathf.SmoothStep(0f, 1f, _blend);
         var slot = cp.WeaponSlot;
-        var sf = slot.rotation * Combo.SwordFrame;
-        var gripPos = target.position;
-        var gripRot = target.rotation;
-        var turn = Quaternion.Slerp(Quaternion.identity, sf * Quaternion.Euler(GuardGripTurn) * Quaternion.Inverse(sf), g);
-        _handShift = -(sf * (GuardGripPlace * g));
-        _handShiftFrame = Time.frameCount;
-        anim.SetIKPosition(AvatarIKGoal.RightHand, ik.Goal(target) + _handShift); // (ik.Goal: counted from where the game poses her, see FarArms)
-        anim.SetIKRotation(AvatarIKGoal.RightHand, Quaternion.Inverse(turn) * gripRot);
-        // (1.37.1) The blade twist turns the sabre itself round its length in her hand (it turned her hand before);
-        // put back before the game's next update (RestoreTwist).
+        // (1.37.1) The blade twist turns the sabre itself round its length, put back before the game's next update
+        // (RestoreTwist). 1.5.8: before anything is counted from it. The game runs its arms' step more than once a frame, and
+        // her hand went to the grip before the twist in the first pass and after it in the next; the combo's guard pose
+        // counted on the first, so the sabre turned over in her hand between the two.
         if (twist != 0f && _twistFrame != Time.frameCount)
         {
             if (!_twisted)
@@ -167,9 +215,16 @@ internal static class Block
                 _twisted = true;
             }
             _twistFrame = Time.frameCount;
-            var q = Quaternion.AngleAxis(twist * g, sf * Vector3.up);
-            slot.SetPositionAndRotation(gripPos + q * (slot.position - gripPos), q * slot.rotation);
+            var grip = target.position;
+            var q = Quaternion.AngleAxis(twist * g, slot.rotation * Combo.SwordFrame * Vector3.up);
+            slot.SetPositionAndRotation(grip + q * (slot.position - grip), q * slot.rotation);
         }
+        var sf = slot.rotation * Combo.SwordFrame;
+        var turn = Quaternion.Slerp(Quaternion.identity, sf * Quaternion.Euler(GuardGripTurn) * Quaternion.Inverse(sf), g);
+        _handShift = -(sf * (GuardGripPlace * g));
+        _handShiftFrame = Time.frameCount;
+        anim.SetIKPosition(AvatarIKGoal.RightHand, ik.Goal(target) + _handShift); // (ik.Goal: counted from where the game poses her, see FarArms)
+        anim.SetIKRotation(AvatarIKGoal.RightHand, Quaternion.Inverse(turn) * target.rotation);
     }
 
     private static Transform _twistSlot;
@@ -560,6 +615,7 @@ internal static class Block
         p.Pos = _orig.Pos + Vector3.Lerp(holdPos, offPos, e) + _kickPos + flickPos;
         p.Euler = _orig.Euler + Vector3.Lerp(holdRot, offRot, e) + _kickEuler + flickEuler;
         Combo.Write(melee, p);
+        if (sabre) Combo.IntoGuard(cp.WeaponSlot, e); // (1.5.8)
     }
 
     /// <summary>True while the game's own rest pose is untouched (no guard or recoil applied).</summary>
@@ -587,7 +643,8 @@ internal static class Block
     /// <summary>
     /// True if an attack travelling in <paramref name="travelDir"/> is blocked. Effects play once per attack
     /// (one bullet can damage several hit boxes): <paramref name="handled"/> tracks that. A bullet
-    /// (<paramref name="gun"/> set) blocked within the parry window after pressing block is a perfect parry.
+    /// (<paramref name="gun"/> set) blocked within the parry window after pressing block is a perfect parry; in full
+    /// auto only the first of a burst (Parry.FirstOfBurst).
     /// </summary>
     public static bool TryDeflect(Vector3 travelDir, bool melee, ref bool handled, Shoot gun = null, float range = 0f)
     {
@@ -609,11 +666,13 @@ internal static class Block
             if (BladeContact(toAttacker, out var onBlade)) point = onBlade;
             // The Katana's parry window (the same as the sabre's since 1.24.8).
             float window = KatanaInHand ? Plugin.KatanaParryWindow.Value : Plugin.ParryWindow.Value;
-            bool parry = !melee && gun is not null && Plugin.ParryEnabled.Value && !TwoHandedDrawn // no parry with a two-handed sword
+            bool first = !melee && gun is not null && Parry.FirstOfBurst(gun, _blockStart);
+            bool parry = first && Plugin.ParryEnabled.Value && !TwoHandedDrawn // no parry with a two-handed sword
                          && Time.unscaledTime - _blockStart <= window;
-            try { Feedback(toAttacker, point, parry, !melee); }
+            bool swing = parry && !Parry.FullAuto(gun); // the parry's swing is for single shots only
+            try { Feedback(toAttacker, point, parry, swing, !melee); }
             catch (Exception e) { Util.Warn("feedback", e); }
-            if (parry) Parry.Add(gun, range, point);
+            if (parry) Parry.Add(gun, range, point, swing);
             else if (!melee && gun is not null) Parry.AddRicochet(gun, range, point, toAttacker); // an ordinary block: it glances off
         }
         return true;
@@ -702,10 +761,10 @@ internal static class Block
 
     private static float _blockStart = -10f; // when the block key went down (the parry window starts there)
 
-    private static void Feedback(Vector3 toAttacker, Vector3 point, bool parry, bool bullet)
+    private static void Feedback(Vector3 toAttacker, Vector3 point, bool parry, bool swing, bool bullet)
     {
         float r = Plugin.Recoil.Value;
-        if (r > 0f && !parry) // a parry snaps the sabre out instead (Parry.Flick)
+        if (r > 0f && !swing) // a parry snaps the sabre out instead (Parry.Flick)
         {
             _kickEuler += new Vector3(UnityEngine.Random.Range(-6f, 6f), UnityEngine.Random.Range(-4f, 4f), UnityEngine.Random.Range(-10f, 10f)) * r;
             _kickPos += new Vector3(0f, 0.01f, -0.035f) * r;

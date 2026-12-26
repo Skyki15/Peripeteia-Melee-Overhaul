@@ -31,6 +31,7 @@ internal static class Patches
     {
         _shotDepth = 0;
         _meleeDepth = 0;
+        KillEnergy.Stop();
     }
 
     public static void Apply()
@@ -44,6 +45,12 @@ internal static class Patches
 
         bool limbs = TryPatch(AccessTools.Method(typeof(PlayerHealth), nameof(PlayerHealth.TakeDMG)),
             new HarmonyMethod(typeof(Patches), nameof(LimbPrefix)));
+        // Whose head or limb a perfect parry's bullet or the Sword of Stalingrad hits (KillEnergy: a kill gives energy back). The other dodmg calls this one.
+        int hitBoxes = 0;
+        foreach (var m in typeof(HitBox).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            if (m.Name == nameof(HitBox.dodmg) && m.GetParameters().Length == 7
+                && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(HitBoxPrefix)))) hitBoxes++;
+        Plugin.L.LogInfo($"Kill energy hook: {hitBoxes}/1");
         bool bullets = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
             new HarmonyMethod(typeof(Patches), nameof(ShotPrefix)), new HarmonyMethod(typeof(Patches), nameof(ShotPostfix)));
         bool melee = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
@@ -78,10 +85,6 @@ internal static class Patches
                         & TryPatch(AccessTools.Method(typeof(WeaponPickup), nameof(WeaponPickup.unattach)), null,
                                    new HarmonyMethod(typeof(Patches), nameof(SwitchedPostfix)));
         Plugin.L.LogInfo($"Weapon switch hooks: {switched}");
-        // The fingers (built-in Flexible Finger Bones): last, after every mod has placed her hands.
-        bool fingers = TryPatch(AccessTools.Method(typeof(CameraPivot), nameof(CameraPivot.LateUpdate)), null,
-            new HarmonyMethod(typeof(Patches), nameof(FingersPostfix)) { priority = Priority.Last });
-        Plugin.L.LogInfo($"Finger hook: {fingers}");
 
         // One-handed grip: after the game has placed both hands (IKControl.OnAnimatorIK), release the left hand.
         bool grip = TryPatch(AccessTools.Method(typeof(IKControl), nameof(IKControl.OnAnimatorIK)),
@@ -89,7 +92,7 @@ internal static class Patches
         Plugin.L.LogInfo($"One-handed grip hook: {grip}");
 
         // Input: dual wield's right click is the pistol's; with the sabre drawn a left click swings at once (no
-        // hold-to-charge) and the right button is hidden from the game (no stab).
+        // hold-to-charge) and the right button is hidden from the game (no stab, but for the Sabre's own: Attack).
         int binds = 0;
         if (TryPatch(AccessTools.Method(typeof(Keybind), nameof(Keybind.down)),
                 new HarmonyMethod(typeof(Patches), nameof(DownPrefix)))) binds++;
@@ -201,6 +204,8 @@ internal static class Patches
             _shotHandled = false;
             _shotGun = __instance;
             _shotRange = rangeLeft;
+            try { Parry.Fired(__instance); }
+            catch (Exception e) { Util.Warn("burst", e); }
         }
         _shotDir = direction.direction;
     }
@@ -217,6 +222,7 @@ internal static class Patches
             if (_meleeDepth++ == 0) _meleeHandled = false;
             _meleeFrom = __instance.transform.position;
             _meleeWeapon = __instance;
+            KillEnergy.SwordHits(__instance);
         }
         catch { }
     }
@@ -227,9 +233,33 @@ internal static class Patches
         catch { return true; }
     }
 
-    private static void MeleePostfix(meleeWeapon __instance)
+    private static meleeWeapon _stabbed; // the Sabre, in the collision of a stab
+    private static int _stuckLogs;
+
+    private static void MeleePostfix(meleeWeapon __instance, Collision collision)
     {
         if (_meleeDepth > 0) _meleeDepth--;
+        try { KillEnergy.SwordDone(); }
+        catch (Exception e) { Util.Warn("kill-energy", e); }
+        if (_stabbed is not null)
+        {
+            _stabbed = null;
+            try
+            {
+                // Stuck in a wall the game takes it out of her hand (and out of the inventory).
+                Block.ForgetDrawn();
+                if (Util.Alive(__instance) && Block.DrawnSabre() is null)
+                {
+                    var wall = collision?.collider;
+                    float depth = StabDash.Stuck(__instance, wall, out float now);
+                    if (_stuckLogs++ < 10)
+                        Plugin.L.LogInfo($"Sabre stab: stuck in '{(Util.Alive(wall) ? wall.name : "?")}', out of her hand, " +
+                                         (depth <= 0f ? "how deep isn't known." : $"{depth * 100f:F0} cm deep{(now < depth ? $", drawn out to {now * 100f:F0} cm" : "")}."));
+                }
+            }
+            catch (Exception e) { Util.Warn("stab", e); }
+            return;
+        }
         try { MultiHit.After(__instance); }
         catch (Exception e) { Util.Warn("multi-hit", e); }
     }
@@ -244,8 +274,17 @@ internal static class Patches
             var sabre = Block.DrawnSabre();
             // The combo's cuts never stab: a throwable blade (the Bayonet knife) that hits while flagged as stabbing
             // impales the enemy, the game parents it to them and it leaves her hand. Only the game's own stab may.
-            if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && !Combo.GameStab)
+            if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer)
+            {
+                if (Combo.GameStab)
+                {
+                    // The Sabre's stab (1.5.8): the game's own damage (more with the charge, x5 from behind), one target.
+                    _stabbed = __instance;
+                    StabDash.BeforeHit(__instance);
+                    return true;
+                }
                 __instance.isStabbing = false;
+            }
             if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && __instance.DamageValue > 0)
             {
                 if (Block.IsKnife(sabre))
@@ -343,11 +382,20 @@ internal static class Patches
         try
         {
             if (_meleeDepth > 0 && _hitLogs < 40 && !IsPlayer(__instance)) LogSabreHit(__instance, __args);
+            if (KillEnergy.Watching) KillEnergy.Strikes(__instance, false); // someone without hit boxes (else HitBoxPrefix came first)
             if (IsPlayer(__instance) && Blocked(__instance.transform.position)) return false; // skip the damage
         }
         catch (Exception e) { Util.Warn("damage", e); }
         finally { Prof.Stop(Prof.Hits, t); }
         return true;
+    }
+
+    /// <summary>HitBox.dodmg, just before a limb takes its damage: whose it is, for a kill that gives energy (KillEnergy).</summary>
+    private static void HitBoxPrefix(HitBox __instance)
+    {
+        if (!KillEnergy.Watching) return;
+        try { KillEnergy.Strikes(__instance.HPScript, __instance.head); }
+        catch (Exception e) { Util.Warn("kill-energy", e); }
     }
 
     /// <summary>A hit of the drawn sabre on someone else: its damage and their health, to the log (40 lines at most).</summary>
@@ -551,12 +599,6 @@ internal static class Patches
         Prof.Stop(Prof.LatePre, t);
     }
 
-    private static void FingersPostfix(CameraPivot __instance)
-    {
-        try { Fingers.Tick(__instance); }
-        catch (Exception e) { Util.Warn("fingers", e); }
-    }
-
     private static void CarryLatePostfix(CameraPivot __instance)
     {
         _camLateFrame = Time.frameCount;
@@ -728,6 +770,8 @@ internal static class Patches
         catch (Exception e) { Util.Warn("hook-zip", e); }
         try { Special.AfterMove(__instance); } // a right-click special's dash or spin carrying her
         catch (Exception e) { Util.Warn("special", e); }
+        try { StabDash.AfterMove(__instance); } // the Sabre's stab carrying her forward
+        catch (Exception e) { Util.Warn("stab-dash", e); }
     }
 
     private static void MovementPrefix(PlayerMovement __instance)
