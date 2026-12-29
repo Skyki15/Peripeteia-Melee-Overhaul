@@ -32,6 +32,10 @@ internal static partial class Swing
     private static Vector3 _overMid;                       // that direction (as the upper arm's parent has it)
     private static float _overRoll;                        // degrees her upper arm rolls about itself on that way
     private static float _overAcross, _overBelow;          // how far across her chest her upper arm began, 0..1; how far below the floor the tip (metres)
+    private static Vector3 _handOut, _bladeOut;            // how far her fist (metres) and the blade (radians) are out round her body, as she faces
+    private static bool _handHas, _bladeHas;               // (they are, since it began)
+    private static float _tipWay;                          // which way the tip points over the floor (degrees, as she faces)
+    private static float _overDt;
     private static float _twist0, _lean0, _lunge0, _dip0, _side0, _viewTurn0, _stride0; // her body as it began
     private static bool _bodyOver;                         // ... easing back in step with her arm
 
@@ -76,6 +80,7 @@ internal static partial class Swing
 
     internal static void TickOver(float dt)
     {
+        _overDt = dt;
         if (_overT < 1f) _overT = Math.Min(1f, _overT + dt / _overTime);
         if (_leftT < 1f) _leftT = Math.Min(1f, _leftT + dt / _leftTime);
     }
@@ -105,7 +110,8 @@ internal static partial class Swing
         };
         if (_overNew) // (measured once: the way round a joint goes doesn't change under way)
         {
-            _overNew = false;
+            _overNew = _handHas = _bladeHas = false;
+            _tipWay = float.NaN;
             _overOff.Upper = Quaternion.Inverse(carried.Upper) * _overFrom.Upper;
             _overOff.Lower = Quaternion.Inverse(carried.Lower) * _overFrom.Lower;
             _overOff.Hand = Quaternion.Inverse(carried.Hand) * _overFrom.Hand;
@@ -136,7 +142,7 @@ internal static partial class Swing
                 _overSabre = TipHeight(slot) > high;
             }
         }
-        OverAt(slot, carried, o);
+        OverAt(slot, carried, o, true);
         place = carried.Place + _overOff.Place * o;
         turn = carried.Turn * Part(_overOff.Turn, o);
         if (BladeOff(slot, o)) PutIn(slot, place, turn);
@@ -148,16 +154,22 @@ internal static partial class Swing
             var grip = _hand.position;
             var v = slot.position + slot.rotation * tipLocal - grip;
             float len = v.magnitude;
-            if (grip.y + v.y < floor && len > 0.1f)
+            // (The blade passing straight below her fist, the way the tip has to go turns round at once: it goes round there
+            // over the floor, no faster than TipSpeed.)
+            var body = Carry.BodyFrame(out var faces) ? faces : Quaternion.identity;
+            var across = Quaternion.Inverse(body) * v;
+            bool touches = grip.y + v.y < floor && len > 0.1f;
+            float down = touches ? Math.Clamp(floor - grip.y, -len * 0.99f, len * 0.99f) : v.y;
+            float wide = MathF.Sqrt(Math.Max(0f, len * len - down * down));
+            float points = Mathf.Atan2(across.x, across.z) * Mathf.Rad2Deg, most = TipSpeed * _overDt / Math.Max(0.05f, wide) * Mathf.Rad2Deg;
+            _tipWay = float.IsNaN(_tipWay) ? points : _tipWay + Mathf.Clamp(Mathf.DeltaAngle(_tipWay, points), -most, most);
+            float late = Mathf.DeltaAngle(points, _tipWay) * Mathf.Clamp01(o * 12f);
+            if (touches || Math.Abs(late) > 0.01f)
             {
-                float wantY = Math.Clamp(floor - grip.y, -len * 0.99f, len * 0.99f);
-                var flat = new Vector3(v.x, 0f, v.z);
-                if (flat.sqrMagnitude > 1e-6f)
-                {
-                    var q = Quaternion.FromToRotation(v, flat.normalized * MathF.Sqrt(len * len - wantY * wantY) + Vector3.up * wantY);
-                    _hand.rotation = q * _hand.rotation;
-                    PutIn(slot, place, turn);
-                }
+                float way = (points + late) * Mathf.Deg2Rad;
+                var to = body * new Vector3(Mathf.Sin(way), 0f, Mathf.Cos(way)) * wide + Vector3.up * down;
+                _hand.rotation = Quaternion.FromToRotation(v, to) * _hand.rotation;
+                PutIn(slot, place, turn);
             }
         }
         Seal();
@@ -168,16 +180,18 @@ internal static partial class Swing
     private const float LiftMost = 0.1f; // metres the sabre's tip may rise on the way down
     private const float KeepFront = 0.31f, KeepLow = 0.36f, KeepSide = 0.18f, KeepSoft = 0.03f, Fist = 0.08f; // metres her fist keeps from the middle of her body
     private const float BladeFront = 0.23f, BladeLow = 0.26f, BladeSide = 0.15f, BladeWay = 0.15f, BladeIn = 12f; // ... and the blade
+    private const float HandOutSpeed = 2.5f, BladeOutSpeed = 9f; // a second, that way out changes at most (metres, radians)
+    private const float TipSpeed = 16f;  // metres a second the tip goes round over the floor at most (a slash's is over 20)
     private const float ElbowOut = 1f;   // how far her elbow swings out from across her chest
 
     /// <summary>Her arm with the sabre as far on the way as <paramref name="o"/> says (1: as it began, 0: the carry).</summary>
-    private static void OverAt(Transform slot, in ArmShown carried, float o)
+    private static void OverAt(Transform slot, in ArmShown carried, float o, bool shown = false)
     {
         var turn = carried.Turn * Part(_overOff.Turn, o);
         _upperArm.localRotation = UpperAt(carried.Upper, o);
         _lowerArm.localRotation = carried.Lower * Part(_overOff.Lower, o);
         var wrist = carried.Hand * Part(_overOff.Hand, o);
-        KeepOff(o);
+        KeepOff(o, shown);
         if (_overSabre) _hand.rotation = carried.Rot * SabrePart(o) * Quaternion.Inverse(InHand(turn));
         else _hand.localRotation = wrist;
         PutIn(slot, carried.Place + _overOff.Place * o, turn);
@@ -218,7 +232,7 @@ internal static partial class Swing
     }
 
     /// <summary>Her elbow swung out from across her chest, her fist pushed out from the middle of her body where it comes too near.</summary>
-    private static void KeepOff(float o)
+    private static void KeepOff(float o, bool shown)
     {
         if (!Carry.BodyFrame(out var body)) return;
         var along = (_lowerArm.position - _upperArm.position).normalized;
@@ -227,7 +241,9 @@ internal static partial class Swing
             _upperArm.rotation = Quaternion.FromToRotation(along, along + body * new Vector3(0.9f, 0f, 0.45f) * swing) * _upperArm.rotation;
         float w = Mathf.SmoothStep(0f, 1f, o * 12f) * Mathf.SmoothStep(0f, 1f, (1f - o) * 10f); // (not where it began, nor in the carry)
         var hand = _hand.position;
-        var push = Out(hand + (hand - _lowerArm.position).normalized * Fist, body * Vector3.forward, KeepFront, KeepLow, KeepSide) * w;
+        var push = Out(hand + (hand - _lowerArm.position).normalized * Fist, body * Vector3.forward, KeepFront, KeepLow, KeepSide);
+        if (shown) push = body * Smoothly(ref _handOut, ref _handHas, Quaternion.Inverse(body) * push, HandOutSpeed);
+        push *= w;
         if (push.sqrMagnitude > 1e-8f) Reach(_upperArm, _lowerArm, _hand, hand + push, _hand.rotation, Vector3.zero, 0f);
     }
 
@@ -248,10 +264,26 @@ internal static partial class Swing
             var by = Vector3.Cross(arm, Out(_hand.position + arm, ahead, BladeFront, BladeLow, BladeSide, across)) / arm.sqrMagnitude;
             if (by.sqrMagnitude > most.sqrMagnitude) most = by;
         }
-        float angle = MathF.Atan(most.magnitude) * w;
+        var turn = Quaternion.Inverse(body) * (most.normalized * MathF.Atan(most.magnitude));
+        most = body * Smoothly(ref _bladeOut, ref _bladeHas, turn, BladeOutSpeed);
+        float angle = most.magnitude * w;
         if (angle < 1e-4f) return false;
         _hand.rotation = Quaternion.AngleAxis(angle * Mathf.Rad2Deg, most.normalized) * _hand.rotation;
         return true;
+    }
+
+    /// <summary>
+    /// A way out round her body from one frame to the next, at most so fast. (Where the blade comes past the middle of her,
+    /// the way out changes from one side of her to the other at once, and the sabre jerked over: as she runs or walks
+    /// crouched, her arm swings through there on the way down.)
+    /// </summary>
+    private static Vector3 Smoothly(ref Vector3 now, ref bool has, Vector3 want, float speed)
+    {
+        var by = want - now;
+        float far = by.magnitude, most = speed * _overDt;
+        now = !has || far <= most ? want : now + by * (most / far);
+        has = true;
+        return now;
     }
 
     /// <summary>

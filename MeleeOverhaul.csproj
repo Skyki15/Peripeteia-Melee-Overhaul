@@ -30,6 +30,7 @@
     <EmbeddedResource Include="Sounds\block.wav" LogicalName="block.wav" />
     <EmbeddedResource Include="Sounds\TwoHandedSwing\*.wav" LogicalName="TwoHandedSwing/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Sounds\Katana\*.wav" LogicalName="Katana/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Sounds\Clash\*.wav" LogicalName="Clash/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- Our items' models (Hook, Katana) and how they sit on the item, built into the DLL too (Model.CustomModel shows them: no Model Replacer needed) -->
@@ -41,8 +42,13 @@
     <EmbeddedResource Include="Models\Sheath\model.glb" LogicalName="Sheath/model.glb" />
   </ItemGroup>
 
-  <!-- After building, copy the plugin straight into BepInEx\plugins -->
+  <!-- "-t:Compile" alone leaves the built-in files out, and the next build then takes that DLL as it is: always with them. -->
+  <Target Name="FilesIntoEveryCompile" BeforeTargets="_GenerateCompileInputs" DependsOnTargets="PrepareResources" />
+
+  <!-- After building, copy the plugin straight into BepInEx\plugins (never one without its sounds and models: that is only 0.5 MB) -->
   <Target Name="CopyToPlugins" AfterTargets="Build">
+    <PropertyGroup><BuiltBytes>$([System.IO.File]::ReadAllBytes('$(TargetPath)').Length)</BuiltBytes></PropertyGroup>
+    <Error Condition="$(BuiltBytes) &lt; 4000000" Text="The built-in sounds and models are missing in the DLL ($(BuiltBytes) bytes): build with --no-incremental." />
     <MakeDir Directories="$(BepInExDir)\plugins\MeleeOverhaul" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(BepInExDir)\plugins\MeleeOverhaul" />
   </Target>

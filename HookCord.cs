@@ -281,6 +281,8 @@ internal static class HookCord
         _zipAsked = false;
         _phase = Phase.Fly;
         _phaseStart = Time.time;
+        try { EnemyGuard.AttackStarts(_range + 1f, true); }
+        catch (Exception e) { Util.Warn("enemy-guard", e); }
         Woosh(0.8f + 0.2f * _charge, 0.9f + 0.1f * _charge);
         Plugin.L.LogInfo($"Hook: thrown from her hand toward a point {(aim - start).magnitude:0.0} m away after {spun:0.00} s of whirling " +
                          $"(charge {_charge * 100f:0} %: it flies {_range:0.0} m at most, {_speed:0} m/s, {_damage} damage).");
@@ -595,23 +597,35 @@ internal static class HookCord
         int hpBefore = hs.HP;
         bool mechanical = hs.IsMechanical || Util.Alive(hs.tankscript);
         var dealer = Dealer();
+        int damage = _damage;
         if (!wasDead)
         {
+            // Iskander's guard (EnemyGuard): half the damage, or none and the hook bounces off his sword.
+            var guard = EnemyGuard.Meets(hs);
+            if (guard == Guarded.Perfect)
+            {
+                Plugin.L.LogInfo($"Hook: bounces off the sword of '{name}'.");
+                StartBounce(point, -_dir);
+                return;
+            }
+            if (guard == Guarded.Normal) damage = Math.Max(1, (int)(damage * Plugin.BladeBlockLets.Value));
             try
             {
                 // The hit, on the limb it caught (its blood, armour and limb damage there), as hard as the throw was
                 // charged. No headshot bonus, so the damage is what the charge says. Not fire, so it lands at once.
-                if (Util.Alive(hb)) hb.dodmg(_damage, dealer, false, false, false, true);
-                else hs.TakeDMG(false, _damage, dealer, false, false);
+                Patches.OnGuard = guard == Guarded.Normal;
+                if (Util.Alive(hb)) hb.dodmg(damage, dealer, false, false, false, true);
+                else hs.TakeDMG(false, damage, dealer, false, false);
             }
             catch (Exception e) { Util.Warn("hook-damage", e); }
+            finally { Patches.OnGuard = false; }
         }
         bool killed = !wasDead && hs.dead;
         // Only a body comes along: one this hit killed, or one it caught already dead. Never a machine.
         bool pull = !mechanical && hs.dead;
         float far = (point - _lastHand).magnitude;
         Plugin.L.LogInfo($"Hook: caught '{name}' by '{(Util.Alive(hb) ? hb.name : col.name)}' {far:0.0} m away; " +
-                         (wasDead ? "already dead" : $"{_damage} damage (charge {_charge * 100f:0} %), HP {hpBefore} -> {hs.HP}") +
+                         (wasDead ? "already dead" : $"{damage} damage (charge {_charge * 100f:0} %), HP {hpBefore} -> {hs.HP}") +
                          (mechanical ? (killed ? ", destroyed" : "") + ", a machine: not pulled"
                           : killed ? ", killed: the body is pulled in" : wasDead ? ": the body is pulled in" : ", still alive: not pulled") + ".");
         if (!wasDead) Chop(far);

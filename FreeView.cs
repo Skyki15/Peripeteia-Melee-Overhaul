@@ -31,6 +31,10 @@ internal static class FreeView
     /// <summary>The free view is drawn (on, the editor open, and a spot worked out for a frame).</summary>
     public static bool Active => On && KatanaEditor.Open && _havePose;
 
+    // (1.5.8) With an enemy's moves open: he faces her, so from her side, a little further off, all of him in the picture.
+    private const float NpcYaw = 25f, NpcPitch = 5f, NpcDist = 3.2f;
+    private static bool _npc;
+
     private static float _yaw = StartYaw, _pitch = StartPitch, _dist = StartDist;
     private static Vector3 _focus; // the point it circles, in the camera's frame
     private static bool _haveFocus;
@@ -81,6 +85,21 @@ internal static class FreeView
         return "Free view: middle drag turns, Shift + middle drag slides, wheel zooms, WASD/QE fly, Shift+V resets.";
     }
 
+    /// <summary>The editor opens: on her, or on an enemy (the view starts anew when that changes).</summary>
+    public static void Around(bool npc)
+    {
+        if (_npc == npc) return;
+        _npc = npc;
+        ToStart();
+    }
+
+    private static void ToStart()
+    {
+        _yaw = _npc ? NpcYaw : StartYaw;
+        _pitch = _npc ? NpcPitch : StartPitch;
+        _dist = _npc ? NpcDist : StartDist;
+    }
+
     public static void Off()
     {
         Restore();
@@ -91,9 +110,7 @@ internal static class FreeView
     /// <summary>Back to the start angle and distance, around the sword again.</summary>
     public static string Reset()
     {
-        _yaw = StartYaw;
-        _pitch = StartPitch;
-        _dist = StartDist;
+        ToStart();
         if (!On) return Toggle();
         SetFocus();
         return "Free view: back to the start angle.";
@@ -111,10 +128,11 @@ internal static class FreeView
             var cp = Refs.Cam;
             var slot = Util.Alive(cp) ? cp.WeaponSlot : null;
             if (Util.Alive(slot)) at = slot.position;
+            if (_npc && NpcMelee.EditMiddle is { } him) at = him;
         }
         catch (Exception e) { Util.Warn("free-view-focus", e); }
         var local = Quaternion.Inverse(t.rotation) * (at - t.position);
-        if (local.magnitude > 6f) local = new Vector3(0f, -0.2f, 1f);
+        if (local.magnitude > (_npc ? 20f : 6f)) local = new Vector3(0f, -0.2f, 1f);
         _focus = local;
         _haveFocus = true;
         return true;

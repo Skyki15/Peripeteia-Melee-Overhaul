@@ -15,6 +15,7 @@ internal static class StabDash
 {
     public const float Seconds = 0.2f;                       // game time: her arms' thrust, and a tap's dash
     private const float FullSeconds = 0.28f;                 // the fully charged dash (the time of the Katana's)
+    public const float LongestSeconds = FullSeconds + 0.05f; // (until it can't hit anybody any more)
     private const float TapDistance = 3f, FullDistance = 8f; // metres: a tap, fully charged (1 and 2 at first: too short for the user)
     // The game's blade meets things only in the physics steps, 50 a second. It's 1.2 m long and moves along its own line, so
     // if she goes no further than this between two steps it can't jump past anyone (metres; she would after a long frame),

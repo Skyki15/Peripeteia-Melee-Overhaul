@@ -57,6 +57,14 @@ internal static partial class Combo
         return key;
     }
 
+    private static Hit DashHit() => new()
+    {
+        Wind = Special.FromSheath ? DashSheathKey() : ToKey(DashKeys, 0, 0),
+        Start = ToKey(DashKeys, 0, 1),
+        Mid = ToKey(DashKeys, 0, 2),
+        End = ToKey(DashKeys, 0, 3),
+    };
+
     // The spin cut (a two-handed sword): from its usual wind-up over her right shoulder the blade comes down level,
     // held out to her right with both hands in front of her chest, edge leading; meanwhile her whole body turns once
     // round to her left (Spin: Swing.cs turns her about her hips), and then the blade goes back to its hold.
@@ -87,7 +95,7 @@ internal static partial class Combo
     public static void SpecialEnds()
     {
         _spHave = false;
-        Spin = 0f;
+        Spin = _bounce == Bounce.Spin ? _bounceSpin : 0f; // (1.5.8: thrown back in the middle of a turn, she stays turned until Drive goes on with it)
         SpecialCutting = false;
         _step = -1;
         _lastEnd = Time.time;
@@ -113,18 +121,12 @@ internal static partial class Combo
         float t = Special.T;
         if (kind == Special.Kind.Dash)
         {
-            var hit = new Hit
-            {
-                Wind = Special.FromSheath ? DashSheathKey() : ToKey(DashKeys, 0, 0),
-                Start = ToKey(DashKeys, 0, 1),
-                Mid = ToKey(DashKeys, 0, 2),
-                End = ToKey(DashKeys, 0, 3),
-            };
+            var hit = DashHit();
             float cut = t - Special.DashWind, hold = cut - Special.DashTime, back = hold - Special.DashHold;
             if (cut < 0f) pose = Blend(_spFrom, hit.Wind, Ease(Math.Max(0f, t) / Special.DashWind));
             else if (hold < 0f)
             {
-                pose = Strike(hit.Wind, hit, cut / Special.DashTime);
+                pose = CutPose(hit.Wind, hit, cut / Special.DashTime);
                 SpecialCutting = true;
             }
             else

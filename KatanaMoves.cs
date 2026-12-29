@@ -10,7 +10,8 @@ namespace MeleeOverhaul;
 /// </summary>
 internal static class KatanaMoves
 {
-    public const int Ready = 6, Grip = 7, Idle = 8, Stowed = 9, KatanaCount = 10, Count = 34;
+    public const int Ready = 6, Grip = 7, Idle = 8, Stowed = 9, KatanaCount = 10, Count = 39;
+    // (1.5.8: last, from 34 on, those of enemies who fight with a sword: NpcMoves.)
     // (1.43.0) The Katana's guard (the block key's hanging guard): an attack pose's lines, one pose; (1.5.8) and its two
     // perfect-parry swings, last.
     public const int Guard = Combo.KatanaGuardMove, Parry = Combo.KatanaParry, Parry2 = Combo.KatanaParry2;
@@ -20,20 +21,23 @@ internal static class KatanaMoves
     public const int SabreFirst = Combo.SabreSlash1, SabreCount = 5, StalFirst = Combo.StalSlash1, StalCount = 5,
                      HookFirst = Combo.HookSlash1, HookCount = 3;
 
-    /// <summary>Whose moves: the Katana's (its sheath's too), the Sabre's, the Sword of Stalingrad's or the hook's.</summary>
-    public enum Weapon { Katana, Sabre, Stalingrad, Hook }
+    /// <summary>Whose moves: the Katana's (its sheath's too), the Sabre's, the Sword of Stalingrad's or the hook's; or Iskander's.</summary>
+    public enum Weapon { Katana, Sabre, Stalingrad, Hook, Iskander }
 
     // (1.34.0: then "At her hip" of the Sabre (23) and of the hook (24). 1.5.8: last, the Sabre's stab (30) and its follow-up parry (31).)
-    public static Weapon WeaponOf(int a) => a is Combo.StalBack or Combo.StalHold ? Weapon.Stalingrad : a < SabreFirst || Combo.KatanaPosed(a) ? Weapon.Katana : a < StalFirst || a is Combo.SabreHip or Combo.SabreStab or Combo.SabreParry2 ? Weapon.Sabre
+    public static Weapon WeaponOf(int a) => NpcMoves.Is(a) ? Weapon.Iskander : a is Combo.StalBack or Combo.StalHold ? Weapon.Stalingrad : a < SabreFirst || Combo.KatanaPosed(a) ? Weapon.Katana : a < StalFirst || a is Combo.SabreHip or Combo.SabreStab or Combo.SabreParry2 ? Weapon.Sabre
                                           : a < HookFirst ? Weapon.Stalingrad : Weapon.Hook;
 
     private static readonly int[] KatanaMoveList = { 0, 1, 2, 3, 4, 5, Guard, Parry, Parry2, 6, 7, 8, 9 }, SabreMoveList = { 10, 11, 12, 13, 14, Combo.SabreHip, Combo.SabreStab, Combo.SabreParry2 },
-        StalMoveList = { 15, 16, 17, 18, 19, Combo.StalBack, Combo.StalHold }, HookMoveList = { 20, 21, 22, Combo.HookHip, Combo.HookCharge, Combo.HookThrow };
+        StalMoveList = { 15, 16, 17, 18, 19, Combo.StalBack, Combo.StalHold }, HookMoveList = { 20, 21, 22, Combo.HookHip, Combo.HookCharge, Combo.HookThrow },
+        IskanderMoveList = { NpcMoves.First + NpcMoves.Slash1, NpcMoves.First + NpcMoves.Slash2, NpcMoves.First + NpcMoves.Guard, NpcMoves.First + NpcMoves.Stance,
+                             NpcMoves.First + NpcMoves.Slam };
 
     /// <summary>A weapon's moves, in the editor's order (Shift+1.. picks them).</summary>
     public static int[] MovesOf(Weapon w) => w switch
     {
-        Weapon.Sabre => SabreMoveList, Weapon.Stalingrad => StalMoveList, Weapon.Hook => HookMoveList, _ => KatanaMoveList,
+        Weapon.Sabre => SabreMoveList, Weapon.Stalingrad => StalMoveList, Weapon.Hook => HookMoveList, Weapon.Iskander => IskanderMoveList,
+        _ => KatanaMoveList,
     };
 
     /// <summary>(1.43.0) The Katana editor's two lines of moves: the combo's (and its guard), then the parries (1.5.8) and the holds.</summary>
@@ -60,7 +64,8 @@ internal static class KatanaMoves
     /// <summary>That weapon is in her hands.</summary>
     public static bool InHand(Weapon w) => w switch
     {
-        Weapon.Sabre => Block.SabreInHand, Weapon.Stalingrad => Block.TwoHandedDrawn, Weapon.Hook => Block.HookDrawn, _ => Block.KatanaInHand,
+        Weapon.Sabre => Block.SabreInHand, Weapon.Stalingrad => Block.TwoHandedDrawn, Weapon.Hook => Block.HookDrawn, Weapon.Iskander => NpcMelee.EditShows,
+        _ => Block.KatanaInHand,
     };
     public static bool InHand(int a) => InHand(WeaponOf(a));
 
@@ -69,26 +74,29 @@ internal static class KatanaMoves
 
     public static string WeaponName(Weapon w) => w switch
     {
-        Weapon.Sabre => "the Sabre", Weapon.Stalingrad => "the Sword of Stalingrad", Weapon.Hook => "the hook", _ => "the Katana",
+        Weapon.Sabre => "the Sabre", Weapon.Stalingrad => "the Sword of Stalingrad", Weapon.Hook => "the hook", Weapon.Iskander => "his sword",
+        _ => "the Katana",
     };
 
     /// <summary>A move of body keys (hand, blade, body, weight in every pose).</summary>
     public static bool HasKeys(int a) => a < Combo.EditMoves || SabreKeyed(a)
-                                         || (a >= Combo.StalSlash1 && a <= Combo.StalSpin) || a == Combo.HookSlash1 || a == Combo.HookSlash2 || HookArmMove(a) || Combo.KatanaPosed(a) || a == Combo.SabreStab;
+                                         || (a >= Combo.StalSlash1 && a <= Combo.StalSpin) || a == Combo.HookSlash1 || a == Combo.HookSlash2 || HookArmMove(a) || Combo.KatanaPosed(a) || a == Combo.SabreStab || NpcMoves.Is(a);
 
     /// <summary>A move with its own speed line (the slashes and the Sabre's parry swings; the jump attack and the spin keep their timing).</summary>
-    public static bool HasSpeed(int a) => HasKeys(a) && a != Combo.StalJump && !HookArmMove(a) && a != Guard && a != Combo.SabreStab; // (1.43.5: + the spin cut)
+    public static bool HasSpeed(int a) => NpcMoves.Is(a) ? NpcMoves.Slash(a) : HasKeys(a) && a != Combo.StalJump && !HookArmMove(a) && a != Guard && a != Combo.SabreStab; // (1.43.5: + the spin cut)
 
     public static readonly string[] Names =
         { "1 Rising", "2 Diag.", "3 L>R", "4 R>L", "Sheathing", "Dash cut", "Ready hold", "Grip", "Sheathed idle", "Not equipped",
           "1 L>R slash", "2 R>L slash", "3 Parry 1", "4 Guard", "5 Carry",
           "1 R>L slash", "2 L>R slash", "3 Jump attack", "4 Spin cut", "5 Guard",
-          "1 Down-right", "2 Down-left", "3 At rest", "6 At her hip", "4 At her hip", "6 On her back", "7 Stance", "5 Charge", "6 Throw", "Guard", "7 Stab", "8 Parry 2", "Parry 1", "Parry 2" };
+          "1 Down-right", "2 Down-left", "3 At rest", "6 At her hip", "4 At her hip", "6 On her back", "7 Stance", "5 Charge", "6 Throw", "Guard", "7 Stab", "8 Parry 2", "Parry 1", "Parry 2",
+          "1 R>L slash", "2 L>R slash", "3 Guard", "4 Stance", "5 Jump attack" };
 
     /// <summary>The move's name in the file.</summary>
     public static readonly string[] Ids = { "attack1", "attack2", "attack3", "attack4", "sheathe", "dash", "ready", "grip", "idle", "stowed", "sabre1", "sabre2", "sabreparry", "sabreguard", "sabrecarry",
                                                  "stal1", "stal2", "staljump", "stalspin", "stalguard", "hook1", "hook2", "hookrest",
-                                                 "sabrehip", "hookhip", "stalback", "stalhold", "hookcharge", "hookthrow", "guard", "sabrestab", "sabreparry2", "parry", "parry2" };
+                                                 "sabrehip", "hookhip", "stalback", "stalhold", "hookcharge", "hookthrow", "guard", "sabrestab", "sabreparry2", "parry", "parry2",
+                                                 "iskander1", "iskander2", "iskanderguard", "iskanderstance", "iskanderjump" };
 
     private static readonly string[] CutKeyIds = { "wind", "start", "middle", "end" };
     private static readonly string[][] KeyIdTable =
@@ -108,14 +116,16 @@ internal static class KatanaMoves
         new[] { "stance", "lunge" }, // (1.5.8: the Sabre's stab)
         new[] { "contact", "sweep", "out", "settle", "back" }, // (1.5.8: its follow-up parry)
         new[] { "contact", "sweep", "out", "settle" }, new[] { "contact", "sweep", "out", "settle", "back" }, // (1.5.8: the Katana's)
+        CutKeyIds, CutKeyIds, new[] { "guard" }, new[] { "stance" }, CutKeyIds, // (1.5.8: Iskander's)
     };
 
     private static readonly string[] ReadyKeys = { "Held ready" }, HandKeys = { "Right hand", "Left hand" }, StowKeys = { "On her hip" },
         ParryKeys = { "Contact", "Sweep", "Out", "Settle" }, Parry2Keys = { "Contact", "Sweep", "Out", "Settle", "Way back" }, GuardKeys = { "Raised" }, CarryKeys = { "Hanging" },
         SpinKeys = { "Wind-up", "Held out" }, RestKeys = { "At rest" }, ChargeKeys = { "Whirling" }, ThrowKeys = { "Thrown" }, HipKeys = { "At her hip" }, BackKeys = { "On her back" },
-        StabKeys = { "Stance", "Lunge" };
+        StabKeys = { "Stance", "Lunge" }, NpcGuardKeys = { "Raised" }, NpcStanceKeys = { "Ready" };
 
-    public static string[] KeyNames(int a) => a >= SabreFirst
+    public static string[] KeyNames(int a) => NpcMoves.Is(a) ? (NpcMoves.Cuts(a) ? Combo.EditKeyNames[0] : (a - NpcMoves.First) % NpcMoves.PerFighter == NpcMoves.Guard ? NpcGuardKeys : NpcStanceKeys)
+        : a >= SabreFirst
         ? a switch
         {
             Combo.SabreParry or Parry => ParryKeys, Combo.SabreParry2 or Parry2 => Parry2Keys, Combo.SabreGuard or Combo.StalGuard or Guard => GuardKeys, Combo.SabreCarry => CarryKeys,
@@ -155,6 +165,11 @@ internal static class KatanaMoves
         Guard => "the guard",
         Parry => "the parry swing",
         Parry2 => "the follow-up parry",
+        NpcMoves.First + NpcMoves.Slash1 => "his slash right to left",
+        NpcMoves.First + NpcMoves.Slash2 => "his slash left to right",
+        NpcMoves.First + NpcMoves.Guard => "his guard",
+        NpcMoves.First + NpcMoves.Stance => "his stance",
+        NpcMoves.First + NpcMoves.Slam => "his jump attack",
         _ => "the sheathed idle",
     };
 
@@ -171,11 +186,12 @@ internal static class KatanaMoves
 
     // (1.17.1: the sheath's rows are in the ready hold and the grip (its place held ready, from where it rests: the
     // same numbers on both) and the sheathed idle (where it rests); before, a move of its own, "Sheath".)
-    public static int Rows(int a) => a == Guard ? 16 : Combo.KatanaParryMove(a) ? 17 : a == Combo.SabreStab ? StabRows.Length : a >= SabreFirst
+    public static int Rows(int a) => NpcMoves.Is(a) ? NpcMoves.RowCount(a) : a == Guard ? 16 : Combo.KatanaParryMove(a) ? 17 : a == Combo.SabreStab ? StabRows.Length : a >= SabreFirst
         ? (IsHip(a) ? 2 : a == Combo.StalHold ? 9 : HookArmMove(a) ? 12 : SabreLike(a) ? (a == Combo.SabreParry2 ? 13 : 14) : HasKeys(a) ? (HasSpeed(a) ? 10 : 9) + (StalKeyed(a) ? 1 : 0) : a == Combo.SabreGuard ? 9 : a == Combo.StalGuard ? 11 : a == Combo.HookRest ? 8 : 8) : a < Combo.EditMoves ? 18 : a == Ready ? 5 : a == Grip ? 7 : a == Stowed ? 2 : 8;
 
     public static Kind RowKind(int a, int row)
     {
+        if (NpcMoves.Is(a)) return NpcMoves.RowKind(row);
         // (1.43.0) The Katana's guard: an attack pose's lines, as attack 2's (both hands on the hilt), without "In the
         // sheath" and the speed.
         if (a == Guard) return RowKind(1, row);
@@ -320,6 +336,7 @@ internal static class KatanaMoves
 
     public static Vector3 Get(int a, int k, int row, bool defaults = false)
     {
+        if (NpcMoves.Is(a)) return NpcMoves.Get(a, k, RowKind(a, row), defaults);
         if (Combo.KatanaPosed(a)) // (1.43.0: the Katana's guard, its lines as an attack pose's; 1.5.8: its parry swings)
         {
             if (row < 4) return Combo.EditValue(a, k, row, defaults);
@@ -478,6 +495,11 @@ internal static class KatanaMoves
             Kind.PoseR or Kind.PoseL => new Vector3(Math.Clamp(v.x, 0f, 1f), Math.Clamp(v.y, 0f, 1f), Math.Clamp(v.z, 0f, 1f)),
             _ => new Vector3(Wrap(v.x), Wrap(v.y), Wrap(v.z)),
         };
+        if (NpcMoves.Is(a))
+        {
+            NpcMoves.Set(a, k, kind, v);
+            return;
+        }
         if (a == Combo.SabreStab) // (1.5.8; its fingers kept as the change from the usual)
         {
             if (IsPoseCurl(kind))

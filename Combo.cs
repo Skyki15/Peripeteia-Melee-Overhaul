@@ -706,7 +706,7 @@ internal static partial class Combo
     /// way back (RiseLeftHand), a perfect parry's swing, and putting it away (Iai.OneHanded).
     /// </summary>
     public static bool KatanaOneHanded =>
-        _noto || ParryPlaying || Special.OneHanded || EditAttack == 0 || EditAttack == EditSheathe || EditAttack == EditDash || KatanaParryMove(EditAttack) || (_step == DrawStep && !Block.Blocking
+        _noto || ParryPlaying || BounceOneHanded || Special.OneHanded || EditAttack == 0 || EditAttack == EditSheathe || EditAttack == EditDash || KatanaParryMove(EditAttack) || (_step == DrawStep && !Block.Blocking
                                   && (_winding || _swinging || _follow || _ownRec || _attacking
                                       || Time.time - _riseEnd < RiseHold + RiseBack * RiseLeftHand));
 
@@ -1247,6 +1247,7 @@ internal static partial class Combo
         TurnKey(ref _parryFrom, turn);
         TurnKey(ref _parryShown, turn);
         TurnKey(ref _spFrom, turn);
+        TurnKey(ref _bounceAt, turn);
     }
 
     private static void TurnKey(ref Key k, Quaternion turn)
@@ -1298,6 +1299,7 @@ internal static partial class Combo
         _kGuard = false;
         _settleStep = -1;
         _sPhase = StabPhase.None;
+        _bounce = Bounce.None;
         Driving = LetGo = false;
         Down = 0f;
     }
@@ -1393,6 +1395,7 @@ internal static partial class Combo
         if (!ours)
         {
             if (_step >= 0 || _attacking || _winding) Reset();
+            _bounce = Bounce.None;
             RestoreSpeed();
             return false;
         }
@@ -1451,6 +1454,14 @@ internal static partial class Combo
             _last = shown;
             _haveLast = true;
             return Output(shown, orig, out pos, out euler);
+        }
+
+        // (1.5.8) Her attack has bounced off somebody's guard.
+        if (BouncePose(orig, s, melee, out var bouncePose))
+        {
+            _last = bouncePose;
+            _haveLast = true;
+            return Output(bouncePose, orig, out pos, out euler);
         }
 
         // A right-click special (Special: the Katana's dash cut, a two-handed sword's spin cut) has its own poses.
@@ -1747,7 +1758,7 @@ internal static partial class Combo
         bool rise = _step == DrawStep && Block.KatanaInHand;
         if (_follow)
         {
-            pose = Strike(_strikeFrom, Build(_step), _followT);
+            pose = CutPose(_strikeFrom, Build(_step), _followT);
         }
         else if (_ownRec) // the recovery after a cut that was carried on (the game's own has run meanwhile)
         {
@@ -1767,7 +1778,7 @@ internal static partial class Combo
         }
         else if (swinging)
         {
-            pose = Strike(_strikeFrom, Build(_step), Math.Clamp(timer, 0f, 1f));
+            pose = CutPose(_strikeFrom, Build(_step), Math.Clamp(timer, 0f, 1f));
         }
         else if (attack) // recovery: swingTimer runs back to 0; with the next attack wanted, head for its wind-up
         {
@@ -2710,9 +2721,21 @@ internal static partial class Combo
     /// to the follow-through. Slow out of the wind-up, fastest through the middle, slowing into the
     /// follow-through; the hand swings round her shoulder between the keys (Blend), the blade turns key to key.
     /// </summary>
-    private static Key Strike(Key from, Hit h, float t)
+    private static Key Strike(Key from, Hit h, float t) => StrikeAt(from, h, CutShare(t));
+
+    private static float CutShare(float t) => t < 0.5f ? 4f * t * t * t : 1f - 4f * (1f - t) * (1f - t) * (1f - t); // ease in and out
+
+    /// <summary>The strike shown in this frame (Bounced: how far it had got).</summary>
+    private static Key CutPose(Key from, Hit h, float t)
     {
-        float e = t < 0.5f ? 4f * t * t * t : 1f - 4f * (1f - t) * (1f - t) * (1f - t); // ease in and out
+        _cutShown = CutShare(t);
+        _cutFrame = Time.frameCount;
+        return StrikeAt(from, h, _cutShown);
+    }
+
+    /// <summary>The strike e (0..1) of the way along.</summary>
+    private static Key StrikeAt(Key from, Hit h, float e)
+    {
         if (e < CutIn) return Blend(from, h.Start, e / CutIn);
         if (e < CutMid) return Blend(h.Start, h.Mid, (e - CutIn) / (CutMid - CutIn));
         return Blend(h.Mid, h.End, (e - CutMid) / (1f - CutMid));

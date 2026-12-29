@@ -57,6 +57,12 @@ internal static class MultiHit
         return true;
     }
 
+    /// <summary>His guard stopped the blade (EnemyGuard): this swing doesn't count for him any more.</summary>
+    public static void Stopped(HealthScript hs)
+    {
+        if (!HitThisSwing.Contains(hs.Pointer)) HitThisSwing.Add(hs.Pointer);
+    }
+
     /// <summary>OnCollisionEnter postfix: the game hit something and went blunt - sharpen it again for the next one.</summary>
     public static void After(meleeWeapon m)
     {

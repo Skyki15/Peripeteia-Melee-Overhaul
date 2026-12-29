@@ -1,0 +1,212 @@
+Melee Overhaul 1.5.9
+====================
+
+1.5.9
+- New: she can block swords and bayonets, with the Sabre, the Katana and
+  the Sword of Stalingrad. Iskander's sword used to go straight through
+  her guard. Blocking takes half the damage off; press block just before
+  the blade hits (a perfect block) and it does no damage at all. It costs
+  no energy.
+- New: Iskander fights with her own two slashes of the Sword of
+  Stalingrad, one to three in a row, instead of the game's swing. Each
+  slash does 50 damage once; the game's swing killed her at a touch.
+- New: Iskander blocks her attacks. The first cut he blocks about every
+  other time, and more often with each one that follows it. The fourth in
+  a row he throws back. Usually a block takes half the damage off,
+  sometimes all of it. During his own swing, from the side and from
+  behind he can't block.
+- New: when he takes all of it off (a perfect block), her sword bounces
+  back. For a second she can't attack or block, and he strikes back
+  before that is over. She can still walk and dodge his sword.
+- New: he always blocks the Katana's dash cut and the Sabre's stab from
+  in front, and parries the Sword of Stalingrad's spin cut. Start them
+  behind his back.
+- New: while she holds her guard up he waits, then strikes late: he stops
+  for a moment with his sword raised before he cuts. When she swings at
+  him and misses, he strikes at once.
+- New: normal melee hits don't stun him any more. Special attacks that get
+  through do, for 1.5 seconds: the dash cut, the stab, the spin cut, the
+  jump attack, the Hook's throw and the Bayonet's stab.
+- New: Iskander blocks bullets as well. Shoot at him from in front and
+  about 9 times in 10 his sword stops them. During his own swing or leap,
+  from the side and from behind he can't. While she shoots he waits
+  behind his guard, and he strikes when she has to reload.
+- New: when she is more than 20 metres away, Iskander leaps at her, higher
+  than she can jump, and comes down with her own jump attack (75 damage,
+  2 metres around the sword). While she isn't looking at him he does it
+  from 10 metres. He aims for where she is running to, so dodge just
+  before he lands, or block it.
+- New: Iskander throws grenades with his left hand when she is 8 to 20
+  metres away and her gun is empty or she reloads (needs Enhanced Combat
+  AI 1.57.1 or newer). He can't strike or block while he throws.
+- New: his guard works against other NPCs too, against their bullets and
+  their blades, and his slashes do the same 50 damage to them.
+- New: with the mod Dodge, Iskander's sword misses her while she dodges.
+- New: enemies who attack with a blade leave the same light trail as she
+  does (Iskander's sword, the Topielec's bayonet).
+- New: three clash sounds for a sword hitting a sword that blocks it,
+  hers or Iskander's. A perfect block rings on top of that.
+- New: the Melee Editor can change Iskander's moves too: look at him and
+  press End (both slashes, his guard, how he stands ready and his jump
+  attack).
+- Changed: the pistol in her left hand can fire while she blocks with the
+  Sabre (hold block, right click). Reloading it still drops the guard.
+- If you use Enhanced Combat AI, get its version 1.57.1 or newer: the
+  older ones don't know when Iskander leaps.
+
+1.5.8
+- IMPORTANT: her fingers need the mod Flexible Finger Bones (1.0.0 or
+  newer) now. It was built in before; other mods use it too, so it is a
+  mod of its own again. Install it next to this one. Without it
+  everything else works, but her hands stay open. The [Fingers] settings
+  are in that mod's settings file now.
+- The Sabre's stab from the original game is back, on right click, as
+  long as no pistol is in her left hand (then right click still fires the
+  pistol). Hold right click to charge it, let go to stab. Held for most
+  of a second it runs enemies through and sticks in walls, so the sword
+  hop works again. Switch PistolInLeftHand off to always have the stab.
+- New: a stance and a lunge of its own. While you hold right click she
+  stands low with both hands on the hilt, the blade pointing ahead; when
+  you let go she lunges with both arms stretched out.
+- New: the stab carries her forward (3 metres for a tap, 8 metres fully
+  charged), in mid-air too, so walls are easier to reach.
+- The Melee Editor can change the stab (End, then Shift+7): its stance,
+  its lunge and its timing.
+- New: killing an enemy with a perfect parry (Sabre or Katana) gives her
+  energy back: 5 percent of the full bar, 10 percent for a headshot.
+- New: every enemy killed with the Sword of Stalingrad gives her 3
+  percent of the full energy bar back: slashes, spin cut and jump attack.
+- New: the Sabre's perfect parry has a follow-up. Parry again within 1.2
+  seconds and she swings back the other way, from high on her right down
+  to low on her left. The parry after that is the first swing again. The
+  Melee Editor can change it (End, then Shift+8): five poses and its
+  speed.
+- New: the Katana's perfect parry has a follow-up too, in one hand, and
+  then she goes back up into her guard. The Melee Editor can change both
+  of the Katana's parries (End, then H for the first, J for the second).
+- The Sabre's first perfect parry is half again as fast and turns her
+  further to the right, and the blade no longer turns over at the end of
+  the swing.
+- Changed: against full auto only the first bullet of a burst can be a
+  perfect parry, if you press block before the enemy starts to fire. The
+  other bullets are just blocked. The parry's swing is only for guns that
+  fire single shots now (pistols, shotguns, the SKS, the Mosin...).
+- After a cut, a stab, a parry or a block she lowers the Sabre straight
+  to her side now. She used to hold it up in front of her first. The same
+  with the Hook after its slashes.
+- Fixed: the Sabre flipped over in her hand for a moment when she raised
+  or lowered her guard. It also jumped when she blocked in the middle of
+  a cut or a stab, when she parried or attacked right after pressing or
+  letting go of block, and at the end of a perfect parry.
+- Fixed: attacking during a perfect parry's swing did hit, but the cut
+  wasn't shown (Sabre and Katana).
+- Fixed: the Katana jumped when block was let go at the end of a perfect
+  parry's swing.
+- Fixed: at the end of a cut her forearm snapped over in a single frame,
+  easy to see in first person. It happened with every melee weapon.
+- Fixed: the Sword of Stalingrad flipped over in her hands between two
+  slashes when the second click came while she was still bringing the
+  sword back.
+- Fixed: the Sword of Stalingrad jumped around, even out of her hand,
+  when she blocked in the middle of a slash. It goes over into her guard
+  smoothly now, and a slash clicked as the guard comes down starts from
+  there.
+
+1.5.7
+- New setting WeaponsOnBody (in the Mod Configurator's menu): switch it
+  off and the mod no longer shows the Sabre, the Hook, the Katana's
+  sheath and the Sword of Stalingrad on her body while they are put away,
+  so they can't get in the way of the game's own holsters. The Katana's
+  sheath still shows while the Katana is equipped. On by default.
+
+1.5.6
+- Blocking bullets costs energy by default now: 1 percent a bullet with
+  the Sabre and the Katana, 0.5 percent with the Sword of Stalingrad. It
+  can be changed or switched off in the settings file (no longer in the
+  Mod Configurator's menu).
+
+1.5.5
+- New setting BlockCostsEnergy: blocking bullets costs energy, 1 to 5
+  percent of the full bar for each one (BlockEnergyCost). Off by default.
+- New setting PistolInLeftHand: switch it off and no pistol goes into her
+  left hand with the sabre or the Hook.
+- The finger settings are no longer in the Mod Configurator's menu, only
+  in the settings file.
+- The block clang is quieter by default (DingVolume 1, was 3).
+
+1.5.4
+- Works with the Metanoia game update of December 2026 and needs that
+  game version or newer. The Melee Editor opens again, and the knife,
+  the sword on her back and the flying hook are placed right before
+  drawing again.
+- Her arms follow the mod's moves far out in the biggest levels.
+
+1.5.3
+- Dual wield: the gun in her left hand has real recoil.
+
+1.5.2
+- Dual wield: the Winchester 1887 (Firearm Expansion 0.7.0 or newer)
+  goes into her left hand too, with the Sabre or the Hook in the right.
+
+1.5.1
+- The Sword of Stalingrad goes on her back in its red scabbard (the
+  game's own, as Iskander Dzhugashvili wears it). While it's in her hands
+  the empty scabbard stays on her back.
+- The arena's gun shop computer (the Vendor Computer where the other
+  weapons are sold) sells the Hook, the Katana and the Sword of
+  Stalingrad too.
+
+Melee Overhaul 1.5.0 - changes since 1.0.10
+===========================================
+
+Vendor Jan
+- Sells the Hook, the Katana and the Sword of Stalingrad. The Hook is no
+  longer put in the basement stash.
+
+New weapon: the Katana
+- A curved, single-edged sword (price 150), sold by Vendor Jan and in
+  the Peripeteia Cheat Menu (Items, Weapons). Model by Colorado Stark
+  (OpenGameArt.org, CC0); the sheath was made for Melee Overhaul.
+- It hangs in a black sheath at her left hip and stays sheathed until
+  you attack or block.
+- Four cuts that chain while you hold attack: a rising draw cut, a
+  diagonal cut and two flat cuts. 50 damage each.
+- Two seconds after the last cut she puts it back: the tip finds the
+  sheath's mouth and the blade slides in along it.
+- Dash cut (right click): a low iai stance, then a dash of about 8 m
+  through enemies, 100 damage to each.
+- Block key: a hanging guard that deflects bullets (ricochets) with a
+  0.25 s perfect parry window, like the sabre.
+- Its own sounds: draw, three cuts, sheathing.
+
+Sword of Stalingrad
+- Spin cut (right click): she turns with the sword held out, about 3 m
+  forward each turn, 50 damage to everyone in reach once per turn. Hold
+  right click to keep spinning.
+- Slashes do 75 damage and are a little faster; the jump attack 150.
+- Both hands on the hilt in every move.
+
+On her body
+- While on her quickslot bar (1-0) but not in her hands, the Sabre and
+  the Hook hang at her left hip, the Sword of Stalingrad on her back.
+
+Melee Editor (End key)
+- Off by default: switch on Debug > MeleeEditor (Mod Configurator or the
+  settings file).
+- Press End with the Katana, Sabre, Sword of Stalingrad or Hook in her
+  hands to change every pose of its moves with the mouse: hands, elbows,
+  fingers, blade turn and twist, the sheath, move speed. P plays a move
+  slowly, V gives a free camera, Ctrl+S saves.
+
+Other
+- Flexible Finger Bones is built in: her gauntlet fingers close round
+  what she holds (settings under [Fingers]). Remove the separate
+  Flexible Finger Bones mod if you have it.
+- Pressing block with the Katana, Sabre or Sword of Stalingrad plays a
+  block sound (block.wav).
+- Leaning with a sword keeps her hands on it.
+- Hook: an enemy caught by the right forearm no longer flies off.
+- Fixed: equipped swords showed for a split second as the game holds
+  them before going to their own pose.
+
+The full list, version by version, is in MeleeOverhaul-README.txt.

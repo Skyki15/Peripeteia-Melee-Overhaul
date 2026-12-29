@@ -250,6 +250,8 @@ internal static class Block
     internal static readonly Vector3 StalGuardPlaceDefault = new(-0.2887f, -0.0299f, 0.0449f), StalGuardTurnDefault = new(-31.75f, 28.75f, 80f);
     internal static Vector3 StalGuardPlace = StalGuardPlaceDefault, StalGuardTurn = StalGuardTurnDefault;
 
+    private static float _now; // Time.unscaledTime of the last frame, for physics callbacks (they see the physics clock there)
+
     private static bool _shootBlocked;
     private static PlayerShootScript _blockedShooter;
 
@@ -267,6 +269,7 @@ internal static class Block
 
     public static void Tick()
     {
+        _now = Time.unscaledTime;
         // (The Sabre editor holds the guard up while its Guard is picked, 1.26.0.)
         bool key = KeyHeld() || (KatanaEditor.Open && ((Combo.EditAttack == Combo.SabreGuard && SabreInHand)
                                                         || (Combo.EditAttack == Combo.StalGuard && TwoHandedDrawn)));
@@ -284,9 +287,11 @@ internal static class Block
         bool noGuard = sabre != null && IsHook(sabre);
         var hook = Plugin.Enabled.Value && Refs.InLevel && !Refs.Health.dead ? ReadySabre() : null;
         if (hook is not null && !IsHook(hook)) hook = null;
-        try { HookCord.Tick(key, hook, hook is not null && !Refs.Busy() && !InventoryOpen() && !Dual.Reloading); }
+        try { HookCord.Tick(key, hook, hook is not null && !Refs.Busy() && !InventoryOpen() && !Dual.Reloading && !Stunned.Now); }
         catch (Exception e) { Util.Warn("hook-cord", e); }
-        bool want = ready && sabre != null && !reloading && !noGuard;
+        // Nor while her last blow, bounced off somebody's guard, has her stunned (Stunned).
+        bool stunned = Stunned.Now;
+        bool want = ready && sabre != null && !reloading && !stunned && !noGuard;
         // The block key draws the Katana at once (with its own guard the guard pose draws it: Combo.KatanaGuard).
         if (want && IsKatana(sabre) && !Combo.OwnGuard(sabre)) Iai.Draw("the guard");
         if (want && !Blocking && !_announced)
@@ -296,7 +301,7 @@ internal static class Block
         }
         if (ready && sabre == null && !KnifeDrawn) ExplainNoSabre(); // (a knife's block key throws it)
         // The parry window opens when the guard goes up - but not when it only comes up because the block key was held
-        // all through a reload (that would be a parry without pressing anything).
+        // all through a reload or a stun (that would be a parry without pressing anything).
         if (want && !Blocking) _blockStart = _heldThroughReload ? -10f : Time.unscaledTime;
         // Pressing block with the Katana, the sabre or the Sword of Stalingrad plays block.wav (1.27.0).
         if (want && !Blocking && !_heldThroughReload && KeyHeld() && BlocksWithOwnSound(sabre))
@@ -304,7 +309,7 @@ internal static class Block
             var clip = BlockSound.Clip;
             if (clip is not null) PlayLayered(RaiseVoices, "BlockRaise", sabre.Audio, clip, 1f, 1f);
         }
-        _heldThroughReload = reloading ? ready : want && _heldThroughReload;
+        _heldThroughReload = reloading || stunned ? ready : want && _heldThroughReload;
         Blocking = want;
 
         // No sabre attacks while guarding or while the hook is out on its cord (the game's own shoot-block list).
@@ -345,6 +350,8 @@ internal static class Block
         Blocking = false;
         try { HookCord.Reset("saving or loading"); } catch (Exception e) { Util.Warn("hook-cord", e); }
         try { Special.Stop("saving or loading"); } catch (Exception e) { Util.Warn("special", e); }
+        NpcMelee.Reset();
+        Stunned.Reset();
         ReleaseShoot();
         RestorePose();
         Carry.Reset();
@@ -641,14 +648,13 @@ internal static class Block
     // ------------------------------------------------------------------ deflection
 
     /// <summary>
-    /// True if an attack travelling in <paramref name="travelDir"/> is blocked. Effects play once per attack
-    /// (one bullet can damage several hit boxes): <paramref name="handled"/> tracks that. A bullet
-    /// (<paramref name="gun"/> set) blocked within the parry window after pressing block is a perfect parry; in full
-    /// auto only the first of a burst (Parry.FirstOfBurst).
+    /// True if a bullet travelling in <paramref name="travelDir"/> is blocked. Effects play once per shot
+    /// (one bullet can damage several hit boxes): <paramref name="handled"/> tracks that. A bullet blocked within the
+    /// parry window after pressing block is a perfect parry; in full auto only the first of a burst (Parry.FirstOfBurst).
     /// </summary>
-    public static bool TryDeflect(Vector3 travelDir, bool melee, ref bool handled, Shoot gun = null, float range = 0f)
+    public static bool TryDeflect(Vector3 travelDir, ref bool handled, Shoot gun, float range)
     {
-        if (!Blocking || (melee && !Plugin.BlockMelee.Value)) return false;
+        if (!Blocking) return false;
         if (travelDir.sqrMagnitude < 1e-6f) return false;
 
         var cam = Camera.main;
@@ -658,23 +664,52 @@ internal static class Block
 
         if (!handled)
         {
-            if (!melee && !PayForBlock(gun)) return false; // out of energy: the bullet goes through
+            if (!PayForBlock(gun)) return false; // out of energy: the bullet goes through
             handled = true;
             // Where the attack meets the blade: on the sabre's blade itself (else a little in front of the camera,
             // along the incoming path).
             var point = view.position + toAttacker * 0.55f - view.up * 0.05f;
             if (BladeContact(toAttacker, out var onBlade)) point = onBlade;
-            // The Katana's parry window (the same as the sabre's since 1.24.8).
-            float window = KatanaInHand ? Plugin.KatanaParryWindow.Value : Plugin.ParryWindow.Value;
-            bool first = !melee && gun is not null && Parry.FirstOfBurst(gun, _blockStart);
-            bool parry = first && Plugin.ParryEnabled.Value && !TwoHandedDrawn // no parry with a two-handed sword
-                         && Time.unscaledTime - _blockStart <= window;
+            bool first = gun is not null && Parry.FirstOfBurst(gun, _blockStart);
+            bool parry = first && !TwoHandedDrawn // no parry with a two-handed sword
+                         && InParryWindow(Time.unscaledTime);
             bool swing = parry && !Parry.FullAuto(gun); // the parry's swing is for single shots only
-            try { Feedback(toAttacker, point, parry, swing, !melee); }
+            try { Feedback(toAttacker, point, parry, swing, true); }
             catch (Exception e) { Util.Warn("feedback", e); }
             if (parry) Parry.Add(gun, range, point, swing);
-            else if (!melee && gun is not null) Parry.AddRicochet(gun, range, point, toAttacker); // an ordinary block: it glances off
+            else if (gun is not null) Parry.AddRicochet(gun, range, point, toAttacker); // an ordinary block: it glances off
         }
+        return true;
+    }
+
+    /// <summary>Block was pressed just before <paramref name="now"/>. (The Katana's window is the sabre's since 1.24.8.)</summary>
+    private static bool InParryWindow(float now) =>
+        Plugin.ParryEnabled.Value && now - _blockStart <= (KatanaInHand ? Plugin.KatanaParryWindow.Value : Plugin.ParryWindow.Value);
+
+    /// <summary>
+    /// (1.5.8, the user's wish, 2026-12-26) A blade swung by someone at <paramref name="from"/> meets her guard: true if it's
+    /// up and he is in front of her. Pressed just before, it's a <paramref name="perfect"/> block, with the parry's swing (the
+    /// Sword of Stalingrad has none: only the brighter clang). Asked once for each blow. It costs no energy, as ever.
+    /// </summary>
+    public static bool MeetBlade(Vector3 from, out bool perfect)
+    {
+        perfect = false;
+        if (!Blocking || !Plugin.BlockMelee.Value) return false;
+        var cam = Camera.main;
+        var view = Util.Alive(cam) ? cam.transform : Refs.Movement.transform;
+        var toHim = from - view.position;
+        toHim.y = 0f; // where he stands, not how tall he is
+        if (toHim.sqrMagnitude < 0.01f) toHim = view.forward;
+        toHim.Normalize();
+        if (Vector3.Angle(toHim, view.forward) > Plugin.BlockAngle.Value) return false;
+
+        perfect = InParryWindow(_now);
+        bool swing = perfect && !TwoHandedDrawn;
+        var point = view.position + toHim * 0.55f - view.up * 0.05f;
+        if (BladeContact(toHim, out var onBlade)) point = onBlade;
+        try { Feedback(toHim, point, perfect, swing, false); }
+        catch (Exception e) { Util.Warn("feedback", e); }
+        if (swing) Parry.Swing(_now);
         return true;
     }
 
@@ -769,7 +804,13 @@ internal static class Block
             _kickEuler += new Vector3(UnityEngine.Random.Range(-6f, 6f), UnityEngine.Random.Range(-4f, 4f), UnityEngine.Random.Range(-10f, 10f)) * r;
             _kickPos += new Vector3(0f, 0.01f, -0.035f) * r;
         }
+        Clang(toAttacker, point, parry, bullet);
+    }
 
+    /// <summary>Sparks and the clang where blades (or a bullet and a blade) meet; <paramref name="parry"/>: brighter and louder.
+    /// Far away from her: with less than 1 <paramref name="loud"/>; <paramref name="like"/>: whose loudness setting counts without a sword in her hand.</summary>
+    internal static void Clang(Vector3 toAttacker, Vector3 point, bool parry, bool bullet = false, float loud = 1f, AudioSource like = null)
+    {
         var sabre = DrawnSabre();
         AudioClip impact = null;
 
@@ -789,7 +830,7 @@ internal static class Block
         }
 
         // A parry rings brighter and louder.
-        if (Plugin.Ding.Value) PlayDeflectSounds(sabre, impact, parry ? 1.25f : 1f, parry ? 1.3f : 1f, bullet);
+        if (Plugin.Ding.Value) PlayDeflectSounds(sabre, impact, parry ? 1.25f : 1f, (parry ? 1.3f : 1f) * loud, bullet, like);
     }
 
     // ------------------------------------------------------------------ deflection sounds
@@ -797,6 +838,7 @@ internal static class Block
     private const int MaxLayers = 4;
     private static readonly AudioSource[] ClangVoices = new AudioSource[MaxLayers];
     private static readonly AudioSource[] ImpactVoices = new AudioSource[MaxLayers];
+    private static readonly AudioSource[] ClashVoices = new AudioSource[MaxLayers];
     private static readonly AudioSource[] RicochetVoices = new AudioSource[MaxLayers];
     private static readonly AudioSource[] RaiseVoices = new AudioSource[1];
     private static bool _soundReported;
@@ -808,12 +850,20 @@ internal static class Block
     /// DingVolume above 1 plays the clip on several sources at once: started in the same frame they play in step
     /// and add up (2 layers = +6 dB, 3 = +9.5 dB, 4 = +12 dB).
     /// </summary>
-    private static void PlayDeflectSounds(meleeWeapon sabre, AudioClip impact, float pitch, float boost, bool bullet)
+    private static void PlayDeflectSounds(meleeWeapon sabre, AudioClip impact, float pitch, float boost, bool bullet, AudioSource like)
     {
-        var sabreAudio = Util.Alive(sabre) ? sabre.Audio : null;
+        var sabreAudio = Util.Alive(sabre) ? sabre.Audio : like;
         var clang = Util.Alive(sabre) && Util.Alive(sabre.dingSound) ? sabre.dingSound : null;
-        if (clang is null && impact is null) clang = MetalClank();
         float volume = Mathf.Clamp(Plugin.DingVolume.Value * boost, 0f, MaxLayers);
+        // Blade on blade: the user's own clash sounds. The game's clang rings along only with a perfect block.
+        var clash = bullet ? null : ClashSounds.Next();
+        if (clash is not null)
+        {
+            PlayLayered(ClashVoices, "Clash", sabreAudio, clash, volume, UnityEngine.Random.Range(0.95f, 1.05f));
+            if (boost > 1f && clang is not null) PlayLayered(ClangVoices, "Clang", sabreAudio, clang, volume, pitch);
+            return;
+        }
+        if (clang is null && (impact is null || bullet)) clang = MetalClank();
         if (clang is not null) PlayLayered(ClangVoices, "Clang", sabreAudio, clang, volume, pitch);
         if (impact is not null) PlayLayered(ImpactVoices, "Impact", sabreAudio, impact, volume * 0.7f, pitch);
         // A blocked bullet also whines off the blade (ricochet.wav), a little higher or lower each time.

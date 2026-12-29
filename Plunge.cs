@@ -175,40 +175,52 @@ internal static class Plunge
             if (!Ground(pm, tip + Vector3.up * 0.6f, 2.5f, out var hit)
                 && !Ground(pm, pm.transform.position + flatFwd * 1.2f + Vector3.up * 1f, 3f, out hit)) return;
 
-            int surface = 0;
-            var col = hit.collider;
-            var emitter = Util.Alive(col) ? col.GetComponent<FootstepEmitter>() ?? col.GetComponentInParent<FootstepEmitter>() : null;
-            if (Util.Alive(emitter))
-            {
-                try { surface = emitter.getAssignedSound(hit.triangleIndex); }
-                catch { surface = emitter.assignedSound; }
-            }
-            var pools = fc.GetEffects(surface);
-            if ((pools == null || pools.Length == 0) && surface != 0) pools = fc.GetEffects(0);
-            AudioClip impact = null;
-            if (pools != null && pools.Length > 0)
-            {
-                var right = Vector3.Cross(Vector3.up, flatFwd);
-                var rot = Quaternion.LookRotation(hit.normal);
-                for (int i = 0; i < 4; i++)
-                {
-                    // Along the blade's line where it struck, a few cm apart, the first right on the contact.
-                    var at = hit.point + (i == 0 ? Vector3.zero : flatFwd * ((i - 1.5f) * 0.25f) + right * UnityEngine.Random.Range(-0.08f, 0.08f));
-                    var pool = pools[UnityEngine.Random.Range(0, pools.Length)];
-                    if (!Util.Alive(pool)) continue;
-                    var fx = pool.next(at, rot);
-                    if (i == 0 && Util.Alive(fx)) impact = Block.TakeSound(fx);
-                }
-            }
+            var impact = Burst(hit, flatFwd, out var what);
             var audio = sword.Audio;
             float pitch = UnityEngine.Random.Range(0.9f, 1.0f);
             if (impact is not null) Block.PlayLayered(SlamVoices, "Slam", audio, impact, 2f, pitch);
             if (Util.Alive(sword.chopSound)) Block.PlayLayered(ChopVoices, "SlamChop", audio, sword.chopSound, 1.5f, pitch);
-            if (Plugin.LogHits.Value)
-                Plugin.L.LogInfo($"Jump attack slam on '{(Util.Alive(col) ? col.name : "?")}' (surface {surface}, " +
-                                 $"{(pools == null ? 0 : pools.Length)} effects, sound {(impact is null ? "none" : impact.name)}).");
+            if (Plugin.LogHits.Value) Plugin.L.LogInfo($"Jump attack slam on {what}.");
         }
         catch (Exception e) { Util.Warn("slam", e); }
+    }
+
+    /// <summary>
+    /// The burst where a blade is slammed on the ground: the game's impact effects for that surface, a few along the blade's line
+    /// (<paramref name="flatFwd"/>). Returns the first one's sound, which it doesn't play itself (null: none).
+    /// </summary>
+    internal static AudioClip Burst(RaycastHit hit, Vector3 flatFwd, out string what)
+    {
+        var fc = Refs.Surfaces;
+        int surface = 0;
+        AudioClip impact = null;
+        var col = hit.collider;
+        what = $"'{(Util.Alive(col) ? col.name : "?")}'";
+        if (!Util.Alive(fc)) return null;
+        var emitter = Util.Alive(col) ? col.GetComponent<FootstepEmitter>() ?? col.GetComponentInParent<FootstepEmitter>() : null;
+        if (Util.Alive(emitter))
+        {
+            try { surface = emitter.getAssignedSound(hit.triangleIndex); }
+            catch { surface = emitter.assignedSound; }
+        }
+        var pools = fc.GetEffects(surface);
+        if ((pools == null || pools.Length == 0) && surface != 0) pools = fc.GetEffects(0);
+        if (pools != null && pools.Length > 0)
+        {
+            var right = Vector3.Cross(Vector3.up, flatFwd);
+            var rot = Quaternion.LookRotation(hit.normal);
+            for (int i = 0; i < 4; i++)
+            {
+                // Along the blade's line where it struck, a few cm apart, the first right on the contact.
+                var at = hit.point + (i == 0 ? Vector3.zero : flatFwd * ((i - 1.5f) * 0.25f) + right * UnityEngine.Random.Range(-0.08f, 0.08f));
+                var pool = pools[UnityEngine.Random.Range(0, pools.Length)];
+                if (!Util.Alive(pool)) continue;
+                var fx = pool.next(at, rot);
+                if (i == 0 && Util.Alive(fx)) impact = Block.TakeSound(fx);
+            }
+        }
+        what += $" (surface {surface}, {(pools == null ? 0 : pools.Length)} effects, sound {(impact is null ? "none" : impact.name)})";
+        return impact;
     }
 
     /// <summary>The first ground below <paramref name="from"/> that isn't part of her.</summary>

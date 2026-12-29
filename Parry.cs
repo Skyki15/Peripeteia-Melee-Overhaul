@@ -46,7 +46,7 @@ internal static class Parry
     private static readonly List<Pending> Queue = new();
     private static int _ricochetsLogged;
 
-    /// <summary>When the last perfect parry of a single shot happened (drives the parry's swing and the flick).</summary>
+    /// <summary>When the last perfect parry of a single shot or a blade happened (drives the parry's swing and the flick).</summary>
     public static float LastParry { get; private set; } = -10f;
 
     /// <summary>A bullet to send back. <paramref name="swing"/>: she swings with it (not against full auto).</summary>
@@ -55,6 +55,9 @@ internal static class Parry
         if (swing) LastParry = Time.unscaledTime;
         if (Queue.FindAll(p => !p.Ricochet).Count < MaxPerFrame) Queue.Add(new Pending { Gun = gun, Range = range, From = from });
     }
+
+    /// <summary>A perfect block of a blade (Block.MeetBlade): the same swing, nothing to send back.</summary>
+    public static void Swing(float now) => LastParry = now;
 
     /// <summary>A bullet stopped by an ordinary block glances off the blade at <paramref name="from"/>.</summary>
     public static void AddRicochet(Shoot gun, float range, Vector3 from, Vector3 away)
@@ -172,7 +175,7 @@ internal static class Parry
     }
 
     /// <summary>A random direction within <paramref name="degrees"/> of <paramref name="axis"/>, spread evenly over that cone.</summary>
-    private static Vector3 RandomInCone(Vector3 axis, float degrees)
+    internal static Vector3 RandomInCone(Vector3 axis, float degrees)
     {
         var a = axis.normalized;
         float cosMax = Mathf.Cos(Mathf.Clamp(degrees, 0f, 89f) * Mathf.Deg2Rad);

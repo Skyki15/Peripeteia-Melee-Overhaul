@@ -78,7 +78,7 @@ internal static class Attack
 
         bool cut = !s.stab && (s.meleeAttack || Combo.InAttack);
         bool charging = _stabHeld && fresh;
-        _stabHeld = down && !s.meleeAttack && !Block.Blocking && (charging || (!cut && !_queued));
+        _stabHeld = down && !s.meleeAttack && !Block.Blocking && !Stunned.Now && (charging || (!cut && !_queued));
         _stabDown = _stabHeld && !charging;
         _stabUp = charging && up && !down;
         if (_stabDown) _stabCharge = 0.05f;
@@ -226,9 +226,10 @@ internal static class Attack
         catch { pressed = false; }
         finally { Reading = false; }
         if (StabHeld) pressed = false; // the Sabre's stab is charging: no cut in between
+        if (Stunned.Now) pressed = _queued = _extra = false; // her blow has bounced off: clicks count for nothing until she has the sword back
         // The Katana (the user's wish, 2026-12-06): holding the button keeps her cutting. It counts as a new click as
         // soon as the last one has started its cut (so the next cut follows as soon as the game allows).
-        if (!pressed && !_queued && _fireHeld && Block.KatanaInHand) pressed = true;
+        if (!pressed && !_queued && _fireHeld && Block.KatanaInHand && !Stunned.Now) pressed = true;
 
         if (pressed && _queued && _sentAt != _queuedAt && !s.meleeAttack)
         {

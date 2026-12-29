@@ -213,6 +213,9 @@ internal static class Dual
     public static bool Reloading =>
         Active && Util.Alive(_pistol) && (_pistol.reloading || _reloadRetryUntil > 0f || _reloadAt > 0f || _reloadW > 0.05f);
 
+    /// <summary>The pistol in the left hand: 0 = there's none, 1 = she can shoot with it, 2 = it's empty or being reloaded.</summary>
+    public static int Left => !Active || !Util.Alive(_pistol) ? 0 : Reloading || _pistol.CurrentAmmoCount <= 0 ? 2 : 1;
+
     /// <summary>True for the pistol in the left hand.</summary>
     public static bool Holds(Shoot gun) => Active && gun is not null && gun.Pointer == _pistol.Pointer;
 
@@ -399,6 +402,7 @@ internal static class Dual
             gun.recoilAmount = Math.Min(gun.recoilAmount, gun.MinRecoil + gun.recoilMod);
             _reloadW = 0f;
             _reloadRetryUntil = -1f;
+            _boxSeen = IntPtr.Zero;
             _hasArm = false;
             _hasAim = false;
             _goalFrame = -1;
@@ -989,12 +993,17 @@ internal static class Dual
         bool reloadPending = gun.reloading || _reloadAt > 0f || _reloadRetryUntil > 0f;
         // Not while the sabre attacks: winding up, striking or recovering.
         bool attacking = shooter.isSwinging || shooter.meleeAttack || Combo.Winding || Combo.Cutting;
-        if (held && !attacking && CanFire(shooter, cp, now) && !Block.Blocking && !reloadPending && OneHand.MayShoot)
+        if (held && !attacking && CanFire(shooter, cp, now) && !reloadPending && OneHand.MayShoot)
         {
             shooter.AkimboGun = gun;
             try { shooter.fire(true); }
             finally { shooter.AkimboGun = null; }
             _fireHeld = true;
+            if (Block.Blocking && !_guardFireLogged)
+            {
+                _guardFireLogged = true;
+                Plugin.L.LogInfo($"Dual wield: '{_lastName}' fires while she blocks.");
+            }
         }
         else if (_fireHeld && (!held || attacking))
         {
@@ -1045,6 +1054,13 @@ internal static class Dual
                                  $" (firing animation {(Util.Alive(_gunAnim) && SafeBool(_gunAnim, "Fire") ? "still on" : "off")}), loading it from the inventory.");
             }
         }
+        // Before the rounds go in (and again when the game goes on with the next box by itself).
+        if (!gun.reloading) _boxSeen = IntPtr.Zero;
+        else if (gun.magToload is { } next && next.Pointer != _boxSeen)
+        {
+            _boxSeen = next.Pointer;
+            KnowBoxes(gun);
+        }
         // Safety net: a reload whose countdown doesn't move (Shoot.gunUpdate skipping the gun) is finished the way
         // gunUpdate would: the rounds it found go in, and the reload ends.
         if (gun.reloading)
@@ -1078,6 +1094,7 @@ internal static class Dual
                 Plugin.L.LogInfo("Dual wield: the game's reload didn't load the left pistol, loading it from the inventory.");
                 _reloadAt = now;
             }
+            else Plugin.L.LogInfo($"Dual wield: '{_lastName}' reloaded ({_ammoAtReload} -> {gun.CurrentAmmoCount}/{gun.AmmoCount}).");
         }
         if (_reloadAt > 0f && now >= _reloadAt)
         {
@@ -1158,7 +1175,8 @@ internal static class Dual
     private static bool _fireWanted, _nextShell; // the trigger held last frame; R pressed while she was loading a shell (OneHand)
     private static float _reloadRetryUntil = -1f;
     private static float _reloadStall, _lastReloadTimer = -1f;
-    private static float _ranAt = -10f;
+    private static float _ranAt = -10f, _oursAt = -10f; // last time she ran; last time only our own entry blocked shooting
+    private static bool _guardFireLogged;
 
     /// <summary>
     /// Whether the pistol may fire. The game stops all shooting while the weapon is lowered for sprinting
@@ -1168,16 +1186,20 @@ internal static class Dual
     /// </summary>
     private static bool CanFire(PlayerShootScript shooter, CameraPivot cp, float now)
     {
+        if (Stunned.Now) return false; // (her sword has just bounced off somebody's guard)
         if (shooter.canShoot) return true;
         var move = Refs.Movement;
         bool lowered = (Util.Alive(move) && move.IsSprinting) || cp.sprintLower > 0.01f;
         if (lowered) _ranAt = now;
         var blockers = shooter.shootBlockers;
-        // While the hook is out on its cord, our own entry in the shoot-block list (Block) is there to hold the hook's
-        // slashes; it doesn't stop the left pistol: she whirls with one hand and shoots with the other.
-        bool clear = blockers is null || blockers.Count == 0 || (HookCord.HandRaised && OnlyOurs(blockers));
+        // While she blocks or the hook is out on its cord, our own entry in the shoot-block list (Block) is there to hold
+        // the blade's attacks; it doesn't stop the left pistol: she guards (the user's wish, 2026-12-26) or whirls with
+        // one hand and shoots with the other. Nor does the moment after it, until the game's coroutine is through.
+        bool ours = HookCord.HandRaised || Block.Blocking;
+        bool clear = blockers is null || blockers.Count == 0 || (ours && OnlyOurs(blockers));
         if (!clear) return false;
-        if (HookCord.HandRaised && !lowered && now - _ranAt > 0.6f) return true;
+        if (ours) _oursAt = now;
+        if (!lowered && now - _ranAt > 0.6f && now - _oursAt <= 0.6f) return true;
         return Plugin.DualRunFire.Value && now - _ranAt <= 0.6f;
     }
 
@@ -1226,6 +1248,47 @@ internal static class Dual
 
     private static bool _noAmmoLogged;
 
+    private static IntPtr _boxSeen; // the box or magazine of the reload going on that KnowBoxes has looked at
+    private static bool _boxLogged;
+
+    /// <summary>
+    /// The game's loose .45 rounds are the only ones whose box doesn't know its own prefab (ammobox.ammotype.boxPrefab).
+    /// Shoot.insertMag reads the size of the empties from it once the rounds are in, and stopped there with an error: the
+    /// rest of the reload (the new count on the gun's icon in the inventory, magToload back to none, the magazine's click)
+    /// was left out. It only happens when a gun loads loose .45 rounds: with the mod No Magazines, or in LoadFromInventory.
+    /// So the boxes she carries for this gun are told their prefab first, as the game's other boxes know theirs.
+    /// </summary>
+    private static void KnowBoxes(Shoot gun)
+    {
+        try
+        {
+            var inv = Refs.Inventory;
+            var types = gun.MagazineTypes;
+            if (!Util.Alive(inv) || types == null) return;
+            foreach (var info in inv.itemsInInventory)
+            {
+                var box = Util.Alive(info) ? info.ammoScript : null;
+                if (!Util.Alive(box) || box.isMagazine || box.ammotype is not { } type || Util.Alive(type.boxPrefab)) continue;
+                foreach (var t in types)
+                {
+                    if (!Util.Alive(t) || t.ammoNumber != box.ammoNumber) continue;
+                    // The gun's magazines know the box of their rounds; with No Magazines the list has that box itself.
+                    var prefab = t.isMagazine ? t.ammotype?.boxPrefab : t.gameObject;
+                    type.boxPrefab = Util.Alive(prefab) ? prefab : box.gameObject;
+                    box.ammotype = type; // (a struct in the game: what we changed is a copy)
+                    if (!_boxLogged)
+                    {
+                        _boxLogged = true;
+                        Plugin.L.LogInfo($"Dual wield: the box of loose '{type.name}' rounds for '{_lastName}' didn't know its prefab, " +
+                                         $"told it ('{type.boxPrefab.name}', kept: {Util.Alive(box.ammotype.boxPrefab)}).");
+                    }
+                    break;
+                }
+            }
+        }
+        catch (Exception e) { Util.Warn("dual-box", e); }
+    }
+
     /// <summary>Loads the pistol straight from matching loose ammo in the inventory (Shoot.insertMag does the counting).</summary>
     private static void LoadFromInventory(Shoot gun)
     {
@@ -1245,6 +1308,7 @@ internal static class Dual
                 if (Util.Alive(box) && !box.isMagazine && box.currentAmmoCount > 0 && wanted.Contains(box.ammoNumber)) boxes.Add(box);
             }
 
+            KnowBoxes(gun);
             int before = gun.CurrentAmmoCount;
             foreach (var box in boxes)
             {

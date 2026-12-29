@@ -117,6 +117,7 @@ internal static partial class Combo
 
     private static StabPhase _sPhase;
     private static Key _sFrom;            // the pose the phase started from
+    private static Key _sWound;           // ... and the last thrust
     private static float _sT;             // the phase: the way of the stance and the thrust 0..1, the seconds of the way back
     private static float _sHold;          // the seconds the way back waits first
     private static float _sCharge;        // 0..1
@@ -189,7 +190,11 @@ internal static partial class Combo
             return false;
         }
 
-        if (starts) StabBegin(StabPhase.Thrust, rest);
+        if (starts)
+        {
+            StabBegin(StabPhase.Thrust, rest);
+            _sWound = _sFrom;
+        }
         else if (charging && _sPhase != StabPhase.Stance && _sPhase != StabPhase.Thrust)
         {
             StabBegin(StabPhase.Stance, rest);

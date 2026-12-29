@@ -21,7 +21,7 @@ public class Plugin : BasePlugin
 {
     public const string Guid = "community.peripeteia.meleeoverhaul";
     public const string Name = "Melee Overhaul";
-    public const string Version = "1.5.8";
+    public const string Version = "1.5.10";
 
     internal static ManualLogSource L;
     private static System.Action _beforeRender; // kept alive for the before-render hook
@@ -116,6 +116,11 @@ public class Plugin : BasePlugin
     // Fixed values (no longer settings in the Mod Configurator; set by the user's choices, 2026-11-27).
     internal static readonly Fixed<float> BlockAngle = new(70f);              // degrees from the view that are blocked
     internal static readonly Fixed<bool> BlockMelee = new(true);              // enemy melee hits from the front too
+    internal static readonly Fixed<float> BladeBlockLets = new(0.5f);         // the share of such a hit an ordinary block lets through (a perfect one: nothing)
+    internal static readonly Fixed<float> EnemyBlockChance = new(0.7f);       // Iskander blocks so many of the attacks he can block (EnemyGuard; not in his own strokes: 4 of 10 of all)
+    internal static readonly Fixed<float> EnemyShotChance = new(0.9f);        // ... and that he makes up his mind to stop her bullets (for 0.7 s each time)
+    internal static readonly Fixed<float> EnemyPerfectChance = new(0.2f);     // ... and of the same, so many perfectly
+    internal static readonly Fixed<float> StunTime = new(1f);                 // seconds she can't attack or block then (Stunned; Combo.BounceHome fills it; the user's wish: longer than 0.5)
     internal static readonly Fixed<string> WeaponNames = new("sabre,saber,hook,katana");  // weapons with the sabre's moves and guard (hook, katana: Melee Overhaul's own items, Items)
     // Hooks (2026-11-29, the user's wish): held and carried like the sabre, with the left-hand pistol, but no guard
     // (no block, deflecting or parry) and their own slashes: diagonal, top left to bottom right, then top right to
@@ -322,6 +327,7 @@ public class SabreBehaviour : MonoBehaviour
 
         long t = Prof.Start();
         try { Refs.Refresh(); } catch (Exception e) { Util.Warn("refs", e); }
+        try { NpcMelee.Tick(); } catch (Exception e) { Util.Warn("npc-tick", e); }
         try { Block.Tick(); } catch (Exception e) { Util.Warn("block", e); }
         try { Special.Tick(); } catch (Exception e) { Util.Warn("special", e); }
         try { Streaks.Tick(); } catch (Exception e) { Util.Warn("ricochet-streaks", e); }

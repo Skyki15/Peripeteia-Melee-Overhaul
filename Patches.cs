@@ -9,6 +9,7 @@ namespace MeleeOverhaul;
 /// Which attack is hitting the player? The game damages the player through HealthScript.TakeDMG from many places
 /// (bullets, explosions, fire, gas, falls...). Bullets are fired by Shoot.shotData (with their direction) and melee
 /// hits come from meleeWeapon.OnCollisionEnter, so those two set a short-lived context that the damage hook reads.
+/// The blades enemies swing are neither: they hurt through damagearea.OnTriggerStay (BladeBlock).
 /// Everything else never has a context and is never blocked.
 /// </summary>
 internal static class Patches
@@ -22,15 +23,22 @@ internal static class Patches
     private static float _shotRange;
 
     private static int _meleeDepth;
-    private static Vector3 _meleeFrom;
     private static meleeWeapon _meleeWeapon;
     private static int _hitLogs;
-    private static bool _meleeHandled;
+    private static bool _meleeStopped;      // a perfect block: this melee hit does nothing to her
+    private static meleeWeapon _softened;   // an ordinary one: this weapon does half its damage in this hit
+    private static float _softenedFrom;     // its own damageMultiplier
+    /// <summary>This hit is hers, on an enemy's guard (EnemyGuard): his sword takes it. No blood, no instant kill by the head.</summary>
+    internal static bool OnGuard;
+    /// <summary>A melee weapon of the game's own kind is hitting something right now.</summary>
+    internal static bool InMelee => _meleeDepth > 0;
 
     public static void ResetContexts()
     {
         _shotDepth = 0;
         _meleeDepth = 0;
+        _meleeStopped = false;
+        Unsoften();
         KillEnergy.Stop();
     }
 
@@ -51,10 +59,28 @@ internal static class Patches
             if (m.Name == nameof(HitBox.dodmg) && m.GetParameters().Length == 7
                 && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(HitBoxPrefix)))) hitBoxes++;
         Plugin.L.LogInfo($"Kill energy hook: {hitBoxes}/1");
+        int heads = 0;
+        foreach (var m in typeof(HitBox).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            if (m.Name == nameof(HitBox.dodmg) && m.GetParameters().Length == 7
+                && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(GuardedHeadPrefix)))) heads++;
+        // (First and last: other mods don't take a blow on his guard for one that shakes him.)
+        bool shakes = TryPatch(AccessTools.Method(typeof(EnemyController), nameof(EnemyController.tookDamage)),
+            new HarmonyMethod(typeof(Patches), nameof(ShakenPrefix)) { priority = Priority.First },
+            new HarmonyMethod(typeof(Patches), nameof(ShakenPostfix)) { priority = Priority.First });
+        bool hands = TryPatch(AccessTools.Method(typeof(IKControl), nameof(IKControl.OnAnimatorIK)),
+            new HarmonyMethod(typeof(Patches), nameof(EnemyHandsPrefix)));
+        Plugin.L.LogInfo($"Enemy guard hooks: head {heads}/1, hands {hands}, flinch {shakes}");
         bool bullets = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
             new HarmonyMethod(typeof(Patches), nameof(ShotPrefix)), new HarmonyMethod(typeof(Patches), nameof(ShotPostfix)));
+        // (Last: then the way of the bullet is what every other mod has made of it.)
+        bool stops = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
+            new HarmonyMethod(typeof(Patches), nameof(GuardedShotPrefix)) { priority = Priority.Last });
+        Plugin.L.LogInfo($"Enemy guard against bullets: {stops}");
         bool melee = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
             new HarmonyMethod(typeof(Patches), nameof(MeleePrefix)), new HarmonyMethod(typeof(Patches), nameof(MeleePostfix)));
+        bool blades = TryPatch(AccessTools.Method(typeof(damagearea), nameof(damagearea.OnTriggerStay)),
+            new HarmonyMethod(typeof(Patches), nameof(BladePrefix)));
+        Plugin.L.LogInfo($"Enemy blade hook: {blades}");
         // A blocked hit draws no blood on her (BloodPrefix, DebrisPrefix).
         int blood = 0;
         var bloodPrefix = new HarmonyMethod(typeof(Patches), nameof(BloodPrefix));
@@ -62,7 +88,9 @@ internal static class Patches
             if (m.Name == "bloodSpurt" && TryPatch(m, bloodPrefix)) blood++;
         bool debris = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.emitDebris)),
             new HarmonyMethod(typeof(Patches), nameof(DebrisPrefix)));
-        Plugin.L.LogInfo($"No blood on a blocked hit: bloodSpurt hooks {blood}, debris hook {debris}");
+        bool stains = TryPatch(AccessTools.Method(typeof(HealthScript), nameof(HealthScript.Bleed)),
+            new HarmonyMethod(typeof(Patches), nameof(BleedPrefix)));
+        Plugin.L.LogInfo($"No blood on a blocked hit: bloodSpurt hooks {blood}, debris hook {debris}, blood stains hook {stains}");
         // The drawn sabre's strikes don't count the floor (no stone sparks, no early end to the cut).
         bool floor = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
             new HarmonyMethod(typeof(Patches), nameof(FloorPrefix)));
@@ -210,17 +238,113 @@ internal static class Patches
         _shotDir = direction.direction;
     }
 
+    /// <summary>
+    /// A bullet that Iskander's guard stops (EnemyGuard) goes no farther than to him: the game then has it hit nothing at
+    /// all, so there's no damage, blood or hole. (Not left out altogether: Shoot.Fire goes on with what shotData returns.)
+    /// </summary>
+    private static void GuardedShotPrefix(Shoot __instance, Ray direction, LayerMask layers, bool shotbyPlayer, ref float rangeLeft)
+    {
+        try
+        {
+            if (EnemyGuard.Stops(__instance, direction, layers.value, rangeLeft, shotbyPlayer, out float at)) rangeLeft = Math.Max(0.01f, at - 0.5f);
+        }
+        catch (Exception e) { Util.Warn("enemy-guard-bullet", e); }
+    }
+
     private static void ShotPostfix(bool shotbyPlayer)
     {
         if (!shotbyPlayer && _shotDepth > 0) _shotDepth--;
     }
 
-    private static void MeleePrefix(meleeWeapon __instance)
+    /// <summary>A trap, or the edge of a sword an enemy swings, touches somebody (every physics step).</summary>
+    private static bool BladePrefix(damagearea __instance, Collider other, bool __runOriginal)
+    {
+        if (!__runOriginal) return false; // (another mod has it already: it misses her because she's dodging, Dodge 1.1.1)
+        try { return BladeBlock.MayHurt(__instance, other); }
+        catch (Exception e) { Util.Warn("blade", e); }
+        return true;
+    }
+
+    /// <summary>
+    /// Someone else's melee weapon (the game's own kind; no enemy of the game has one so far) hits her: her guard takes half
+    /// of its damage off, a perfect block all of it.
+    /// </summary>
+    private static void MeetGuard(meleeWeapon weapon, Collision collision)
+    {
+        _meleeStopped = false;
+        if (!Block.Blocking) return;
+        var hit = collision?.collider;
+        if (!Util.Alive(hit) || !Util.IsUnder(hit.transform, Refs.Movement.transform)) return;
+        if (Block.DrawnSabre() is { } hers && hers.Pointer == weapon.Pointer) return;
+        var owner = BladeBlock.Wielder(weapon.shootscript);
+        if (!Block.MeetBlade(Util.Alive(owner) ? owner.position : weapon.transform.position, out _meleeStopped) || _meleeStopped) return;
+        Soften(weapon);
+    }
+
+    private static void Soften(meleeWeapon weapon)
+    {
+        _softened = weapon;
+        _softenedFrom = weapon.damageMultiplier;
+        weapon.damageMultiplier = _softenedFrom * Plugin.BladeBlockLets.Value;
+    }
+
+    /// <summary>
+    /// Her blade touches somebody: Iskander may have his guard up (EnemyGuard). Not for one this swing has already cut.
+    /// </summary>
+    private static Guarded TheirGuard(Collision collision, out HealthScript who)
+    {
+        who = null;
+        try
+        {
+            var col = collision?.collider;
+            if (!Util.Alive(col)) return Guarded.No;
+            who = col.GetComponentInParent<HealthScript>();
+            return Util.Alive(who) ? EnemyGuard.Meets(who) : Guarded.No;
+        }
+        catch (Exception e) { Util.Warn("enemy-guard", e); }
+        return Guarded.No;
+    }
+
+    /// <summary>HitBox.dodmg: a cut to the head kills at once, but not through a guard.</summary>
+    private static void GuardedHeadPrefix(ref bool ignoreHeadshot)
+    {
+        if (OnGuard) ignoreHeadshot = true;
+    }
+
+    /// <summary>EnemyController.tookDamage: how long a blow shakes Iskander (Stagger).</summary>
+    private static void ShakenPrefix(EnemyController __instance, out Stagger.Was __state)
+    {
+        __state = default;
+        try { Stagger.Before(__instance, out __state); }
+        catch (Exception e) { Util.Warn("stagger", e); }
+    }
+
+    private static void ShakenPostfix(EnemyController __instance, Stagger.Was __state)
+    {
+        try { Stagger.After(__instance, __state); }
+        catch (Exception e) { Util.Warn("stagger", e); }
+    }
+
+    /// <summary>Before an enemy's hands are laid on the weapon (IKControl.OnAnimatorIK).</summary>
+    private static void EnemyHandsPrefix(IKControl __instance)
+    {
+        try { NpcMelee.BeforeIK(__instance); }
+        catch (Exception e) { Util.Warn("enemy-guard-hands", e); }
+    }
+
+    private static void Unsoften()
+    {
+        OnGuard = false;
+        if (_softened is null) return;
+        try { if (Util.Alive(_softened)) _softened.damageMultiplier = _softenedFrom; }
+        finally { _softened = null; }
+    }
+
+    private static void MeleePrefix(meleeWeapon __instance, Collision collision)
     {
         try
         {
-            if (_meleeDepth++ == 0) _meleeHandled = false;
-            _meleeFrom = __instance.transform.position;
+            if (_meleeDepth++ == 0) MeetGuard(__instance, collision);
             _meleeWeapon = __instance;
             KillEnergy.SwordHits(__instance);
         }
@@ -239,6 +363,7 @@ internal static class Patches
     private static void MeleePostfix(meleeWeapon __instance, Collision collision)
     {
         if (_meleeDepth > 0) _meleeDepth--;
+        Unsoften();
         try { KillEnergy.SwordDone(); }
         catch (Exception e) { Util.Warn("kill-energy", e); }
         if (_stabbed is not null)
@@ -272,6 +397,17 @@ internal static class Patches
             // strength, 1.5 for a click): for the drawn sabre it's set so a hit does [Combo] Damage; a two-handed
             // sword does [Combo] TwoHandedDamage, or JumpAttackDamage with the jump attack.
             var sabre = Block.DrawnSabre();
+            var guard = Guarded.No;
+            if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && __instance.objectsTouched < 1)
+            {
+                guard = TheirGuard(collision, out var who);
+                if (guard == Guarded.Perfect)
+                {
+                    MultiHit.Stopped(who);
+                    Stunned.By(who);
+                    return false;
+                }
+            }
             // The combo's cuts never stab: a throwable blade (the Bayonet knife) that hits while flagged as stabbing
             // impales the enemy, the game parents it to them and it leaves her hand. Only the game's own stab may.
             if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer)
@@ -281,6 +417,8 @@ internal static class Patches
                     // The Sabre's stab (1.5.8): the game's own damage (more with the charge, x5 from behind), one target.
                     _stabbed = __instance;
                     StabDash.BeforeHit(__instance);
+                    if (guard == Guarded.Normal) Soften(__instance);
+                    OnGuard = guard == Guarded.Normal;
                     return true;
                 }
                 __instance.isStabbing = false;
@@ -312,7 +450,10 @@ internal static class Patches
                     __instance.damageMultiplier = damage / __instance.DamageValue;
                 }
             }
-            return MultiHit.Before(__instance, collision);
+            if (!MultiHit.Before(__instance, collision)) return false;
+            if (guard == Guarded.Normal) Soften(__instance);
+            OnGuard = guard == Guarded.Normal;
+            return true;
         }
         catch { return true; }
     }
@@ -356,6 +497,15 @@ internal static class Patches
     {
         try { MultiHit.SwingStarts(__instance); }
         catch { }
+        try
+        {
+            // The stab carries her 3 to 8 m forward (StabDash).
+            var drawn = Block.DrawnSabre();
+            if (drawn is null || drawn.Pointer != __instance.Pointer) return;
+            if (Combo.GameStab) EnemyGuard.DashStarts(Special.ViewForward(Refs.Movement), StabDash.LongestSeconds);
+            else EnemyGuard.AttackStarts(4f);
+        }
+        catch (Exception e) { Util.Warn("enemy-guard", e); }
     }
 
     // ------------------------------------------------------------------ damage
@@ -368,12 +518,11 @@ internal static class Patches
     }
 
     /// <summary>True if the current attack on the player is blocked.</summary>
-    private static bool Blocked(Vector3 playerPos)
+    private static bool Blocked()
     {
         if (!Block.Blocking) return false;
-        if (_shotDepth > 0) return Block.TryDeflect(_shotDir, false, ref _shotHandled, _shotGun, _shotRange);
-        if (_meleeDepth > 0) return Block.TryDeflect(playerPos - _meleeFrom, true, ref _meleeHandled);
-        return false;
+        if (_shotDepth > 0) return Block.TryDeflect(_shotDir, ref _shotHandled, _shotGun, _shotRange);
+        return _meleeDepth > 0 && _meleeStopped;
     }
 
     private static bool DamagePrefix(HealthScript __instance, object[] __args)
@@ -383,7 +532,7 @@ internal static class Patches
         {
             if (_meleeDepth > 0 && _hitLogs < 40 && !IsPlayer(__instance)) LogSabreHit(__instance, __args);
             if (KillEnergy.Watching) KillEnergy.Strikes(__instance, false); // someone without hit boxes (else HitBoxPrefix came first)
-            if (IsPlayer(__instance) && Blocked(__instance.transform.position)) return false; // skip the damage
+            if (IsPlayer(__instance) && Blocked()) return false; // skip the damage
         }
         catch (Exception e) { Util.Warn("damage", e); }
         finally { Prof.Stop(Prof.Hits, t); }
@@ -418,7 +567,7 @@ internal static class Patches
     {
         try
         {
-            if (Blocked(__instance.transform.position))
+            if (Blocked())
             {
                 __result = 0;
                 return false;
@@ -435,16 +584,22 @@ internal static class Patches
     /// meleeWeapon.OnCollisionEnter calls bloodSpurt(Vector3, Quaternion) before it. Only the damage was cancelled
     /// (DamagePrefix, LimbPrefix), so her blood still came. When it comes first, this is where the block is decided
     /// (Blocked: the clang, sparks and ricochet then start here, still once per hit).
+    /// The same for an enemy whose guard takes hers (OnGuard; the user's wish, 2026-12-26): half of its damage gets through,
+    /// but there are only sparks.
     /// </summary>
     private static bool BloodPrefix(HealthScript __instance)
     {
         try
         {
-            if (Util.Alive(__instance) && IsPlayer(__instance) && Blocked(__instance.transform.position)) return false;
+            if (OnGuard) return false;
+            if (Util.Alive(__instance) && IsPlayer(__instance) && (Blocked() || (_meleeDepth > 0 && _softened is not null))) return false;
         }
         catch (Exception e) { Util.Warn("blood", e); }
         return true;
     }
+
+    /// <summary>HealthScript.Bleed: the blood a hit throws on the wall or the floor behind.</summary>
+    private static bool BleedPrefix() => !OnGuard;
 
     /// <summary>
     /// A blocked bullet leaves none of the hit surface's debris, sound or bullet hole on her either (Shoot.emitDebris,
@@ -617,12 +772,15 @@ internal static class Patches
         catch (Exception e) { Util.Warn("katana-idle-hands", e); }
         try { KnifeGuard.Late(__instance); }
         catch (Exception e) { Util.Warn("knife-guard", e); }
+        NpcMelee.Late();
         Prof.Stop(Prof.Carry, t);
         t = Prof.Start();
         try { Dual.Late(__instance); }
         catch (Exception e) { Util.Warn("dual-late", e); }
         Prof.Stop(Prof.Dual, t);
         t = Prof.Start();
+        try { NpcTrails.Late(); }
+        catch (Exception e) { Util.Warn("npc-trails", e); }
         try { Trail.Late(__instance); }
         catch (Exception e) { Util.Warn("trail", e); }
         Reach.Late();

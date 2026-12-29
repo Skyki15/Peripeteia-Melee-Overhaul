@@ -1,4 +1,4 @@
-Melee Overhaul 1.5.8 (Peripeteia)
+Melee Overhaul 1.5.10 (Peripeteia)
 ==================================
 
 Melee Overhaul reworks how the sabre, the Sword of Stalingrad and the SKS
@@ -13,11 +13,77 @@ FEATURES
 --------
 Sabre
 - Block: hold a mouse side button and the sabre rises into a guard. It
-  deflects bullets and enemy melee hits coming from the front, with a
-  clang, sparks and a little recoil. A blocked bullet ricochets off the
-  blade in a random direction (it can hit whoever is that way). Each
-  blocked bullet costs a little energy; without energy left, bullets
-  go through.
+  deflects bullets coming from the front, with a clang, sparks and a
+  little recoil. A blocked bullet ricochets off the blade in a random
+  direction (it can hit whoever is that way). Each blocked bullet costs
+  a little energy; without energy left, bullets go through.
+- Blades against blades: her guard also stops swords and bayonets, like
+  Iskander's Sword of Stalingrad. Blocking takes half the damage off.
+  Press block just before the blade hits (a perfect block) and it does
+  no damage at all. The Katana and the Sword of Stalingrad can do it
+  too. It costs no energy. Swords clash with sounds of their own.
+- Iskander fights with the Sword of Stalingrad the way she does: her two
+  slashes, one to three in a row. Each slash does 50 damage once (the
+  game's own swing killed her at a touch), with the same light trail on
+  the blade as hers. A perfect block doesn't stop him: the next slash of
+  the row still comes.
+- When she is more than 20 metres away (up to 60), Iskander leaps at her:
+  5 metres up (less under a ceiling, more from far away), over to her,
+  and down on the ground in front of her with her own jump attack, for
+  75 damage. While she isn't looking at him, 10 metres are enough. It
+  hurts whoever stands within 2 metres of where the sword comes down. He
+  aims for where she is running to, until shortly before he lands, so
+  running on doesn't help: dodge at the last moment, or block it. He only
+  leaps when he can see her and the way is free, and he needs 3 to 5
+  seconds before the next one. If you use Enhanced Combat AI too, get its
+  version 1.57.1 or newer: the older ones don't know when he leaps now.
+- With the mod Dodge, his slashes and his leap miss her while she side
+  steps, rolls or dives. (Bayonets too, with Dodge 1.1.1 or newer.)
+- With Enhanced Combat AI 1.57.1 or newer he also throws a grenade when
+  she is 8 to 20 metres away and her gun is empty or she reloads, and
+  leaps at her when she turns and runs. He throws with his left hand; the
+  sword stays in the other. He can't strike or block meanwhile.
+- Iskander blocks too. The first cut he blocks about every other time, and
+  more often with each one that follows it: 7 in 10, then 9 in 10. The
+  fourth in a row he throws back at her (see below). He doesn't strike
+  into her row of cuts, but as soon as it is over. A pause of 1.5 seconds
+  or a perfect block of hers starts the count again. Usually a block takes
+  half the damage off, sometimes all of it (a brighter clang). There are
+  sparks then, but no blood. He can't block during his own swing, from
+  the side or from behind, or before he has noticed her.
+- Normal melee hits don't stun him, he just fights on. (In the base game
+  he flinches for up to 1.5 seconds, and the next cuts all hit.) Special
+  attacks that get through do stun him: the dash cut, the stab, the spin
+  cut, the jump attack, the Hook's throw and the Bayonet's stab. His own
+  swing breaks off then, and for 1.5 seconds he can't attack or block.
+- He never falls for the Katana's dash cut or the Sabre's stab while she
+  is in front of him: he always blocks them perfectly, even during his own
+  swing. They only hit him when she starts them behind his back. The Sword
+  of Stalingrad's spin cut he parries from in front too, unless he is in
+  the middle of a swing of his own.
+- He watches her guard. While she holds it up he doesn't strike into it:
+  he waits, then comes with a late slash. He raises his sword, stops for
+  0.4 seconds and only then cuts, so a perfect block at the usual moment
+  comes too early. Wait until he stops, then press block. After a perfect
+  block of hers he may do that as well.
+- When she swings at him and misses he strikes at once.
+- When he takes all of it (a perfect block), her sword bounces off. For
+  a second she can't attack, block or shoot the pistol in her left hand,
+  and he strikes back before that is over. She can still walk and dodge:
+  get out of the way of his sword.
+- He blocks bullets too, at any distance and even while he runs. When she
+  shoots at him he raises his sword, and for a moment it stops everything
+  that comes from in front of him. About 1 time in 10 he doesn't, and then
+  her shots get through for a moment. He can't stop bullets during his own
+  swing or leap, from the side or from behind, or before he has noticed
+  her.
+- While she shoots at him he doesn't strike or leap. He waits behind his
+  guard and strikes as soon as her magazine is empty or she reloads. He
+  also strikes when she hasn't shot at him for 4 seconds or turns her back
+  on him. (He still leaps at her through her fire after a grenade.)
+- He does the same against anyone else he fights: his guard stops other
+  people's bullets, swords and bayonets, and his slashes do 50 damage to
+  them as well.
 - Perfect parry: press block just before a bullet hits and it flies back
   to wherever your crosshair points, with 5x damage. If it kills an
   enemy, she gets energy back: 5 percent of the full bar, or 10 percent
@@ -43,10 +109,10 @@ Sabre
   blocking or attacking, her sword arm hangs and swings naturally. After
   an attack, a parry or a block it goes straight back down to her side.
 - Dual wield: the last pistol you held goes into her left hand.
-  - Right click fires it, also while running. It has the gun's full
-    recoil: the view kicks up as with the gun in her right hand, and
-    the shot throws her arm up (hard with a shotgun, little with a
-    submachine gun).
+  - Right click fires it, also while running and while she blocks with
+    the sabre. It has the gun's full recoil: the view kicks up as with
+    the gun in her right hand, and the shot throws her arm up (hard with
+    a shotgun, little with a submachine gun).
   - R reloads it with both hands. You can't block while it reloads (a
     raised guard drops when the reload starts).
   - It works with every gun small enough to hold in one hand, plus the
@@ -116,7 +182,7 @@ Katana (a new weapon)
   Katana is in it. Everyone near her path takes 100 damage, and she
   passes through them. She ends low, bent forward, her sword arm swept
   up to the right, and holds it a moment. Only on the ground; a wall
-  stops the dash.
+  stops the dash. Iskander blocks it unless she starts it behind him.
 - The block key draws it at once into a hanging guard: both hands up by
   the right side of her head, the blade slanting down across in front of
   her to the left. It deflects bullets with ricochets like the sabre, and
@@ -153,7 +219,7 @@ Sword of Stalingrad
   bar back: slashes, spin cut and jump attack.
 - Its own swing sounds.
 - It can block like the sabre (blocked bullets ricochet too), but has no
-  perfect parry.
+  perfect parry against bullets. Against blades it has the perfect block.
 - She moves a little slower while carrying it.
 
 On her body
@@ -172,6 +238,10 @@ Melee Editor
   a Katana, Sabre, Sword of Stalingrad or Hook in her hands to change
   its poses with the mouse (see MeleeEditor under SETTINGS). The mod's
   own poses are the defaults; your saved ones replace them.
+- Look at Iskander and press End to change his moves instead (stand
+  within 12 metres): Shift+1 and Shift+2 pick his slashes, Shift+3 his
+  guard, Shift+4 how he stands ready, Shift+5 his jump attack. Time
+  stands still while you do, so he can't hit her.
 
 SKS bayonet
 - In the bayonet fire mode: left click stabs, right click shoots (no
@@ -208,7 +278,7 @@ INSTALLATION
        Peripeteia\BepInEx\plugins\MeleeOverhaul\MeleeOverhaul.dll
    (the sounds and the Hook's and Katana's models are built into the DLL).
 5. Start the game. The console (and BepInEx\LogOutput.log) now shows
-       Melee Overhaul 1.5.8 loaded
+       Melee Overhaul 1.5.10 loaded
 
 Steam Deck / Linux (Proton): BepInEx only loads with this in the game's
 launch options (Steam > right-click Peripeteia > Properties > General >
@@ -323,6 +393,8 @@ button on the main menu and in the Esc menu) and can be changed in-game.
                 back: she swings round past it into her guard.
                 Saved to
                 community.peripeteia.meleeoverhaul.sabre-poses.txt.
+                Iskander's moves (End while you look at him) are in
+                ...iskander-poses.txt.
                 The same with the Sword of Stalingrad (its two slashes,
                 the jump attack, the spin cut, the guard; saved to
                 ...stalingrad-poses.txt) and with the hook (its two
@@ -338,12 +410,12 @@ config folder: how the sabre sits in her hand, measured the first time you
 draw it. Delete it to have it measured again.
 
 Sounds: the block ricochet, the sound of pressing block with the Katana,
-the sabre or the Sword of Stalingrad, and the Sword of Stalingrad's swing
-sounds are
-built into the DLL. To use your own, put a ricochet.wav, a block.wav,
-or a folder
-named TwoHandedSwing with WAV files in it (one is picked at random for
-each swing), next to MeleeOverhaul.dll.
+the sabre or the Sword of Stalingrad, the Sword of Stalingrad's swing
+sounds and the clash of two swords are built into the DLL. To use your
+own, put a ricochet.wav, a block.wav, a folder named TwoHandedSwing with
+WAV files in it (one is picked at random for each swing), or a folder
+named Clash with clash1.wav, clash2.wav and clash3.wav next to
+MeleeOverhaul.dll.
 
 
 UNINSTALL
@@ -356,6 +428,36 @@ save is left out when that save is loaded without the mod.
 
 CHANGELOG
 ---------
+1.5.10 Fixed: a .45 gun in her left hand (the Ingram 10, the M1911)
+       didn't finish its reload when it loads loose rounds, as with the
+       mod No Magazines. The rounds went in, but the gun's icon in the
+       inventory kept the old number, the click of the magazine could be
+       missing, and the log showed errors.
+1.5.9  Her guard stops enemy swords and bayonets now (Iskander's sword
+       went straight through it): half the damage, or none when block is
+       pressed just before the blade hits.
+       Iskander fights a duel now, with her two Stalingrad slashes, 50
+       damage each, instead of the game's swing that killed her at a
+       touch. He blocks her attacks and bullets with his sword, waits when
+       she holds her guard up and then strikes late, strikes at once when
+       she misses, and blocks more the longer she cuts on and on; the
+       fourth cut in a row he throws back. His perfect block stuns her for
+       a second. The Katana's dash cut, the Sabre's stab and the spin cut
+       don't work on him from in front.
+       Normal hits don't stun him any more, only special attacks do (dash
+       cut, stab, spin cut and the like).
+       From more than 20 metres away he leaps at her (from 10 while she
+       isn't looking at him), higher than she can jump, and comes down
+       with her own jump attack.
+       He throws grenades too (needs Enhanced Combat AI 1.57.1). He
+       guards against other NPCs the same way. The mod Dodge makes his
+       sword miss.
+       Enemy blades leave light trails like hers, and swords that meet
+       clash with sounds of their own.
+       The Melee Editor can change Iskander's moves (look at him and press
+       End).
+       The pistol in her left hand can fire while she blocks with the
+       Sabre.
 1.5.8  Her fingers need the mod Flexible Finger Bones now. It was built
        in before; other mods use it too, so it is a mod of its own again.
        Without it everything else works, but her hands stay open.

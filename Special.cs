@@ -148,6 +148,7 @@ internal static class Special
             return;
         }
         if (RightPressed()) _wantAt = Time.time;
+        if (Stunned.Now) _wantAt = -100f; // (pressed while she can't: nothing comes of it)
         if (Time.time - _wantAt > PressKept || !CanStart(out var kind)) return;
         _wantAt = -100f;
         Begin(kind);
@@ -228,6 +229,12 @@ internal static class Special
         Walking(pm, false);
         Attack.Reset(); // a click waiting for the next cut is dropped
         Combo.SpecialBegins();
+        try
+        {
+            if (kind == Kind.Dash) EnemyGuard.DashStarts(_dir, (DashWind + DashTime * 1.15f) / Speed); // (as long as it cuts: Hits)
+            else EnemyGuard.AttackStarts(4f);
+        }
+        catch (Exception e) { Util.Warn("enemy-guard", e); }
         Plugin.L.LogInfo(kind == Kind.Dash
             ? $"Katana: dash cut{(FromSheath ? ", out of the sheath" : "")}."
             : "Two-handed sword: spin cut.");
@@ -376,6 +383,7 @@ internal static class Special
                 // Beside her or ahead, not behind where she started from.
                 if (Vector3.Dot(Flat(col.bounds.center - center), _dir) < -0.4f * Flat(col.bounds.center - center).magnitude) continue;
                 Cut(hs, col, center, Plugin.KatanaDashDamage.Value);
+                if (Now == Kind.None) return; // (it bounced off somebody's guard)
             }
             return;
         }
@@ -402,6 +410,7 @@ internal static class Special
                 float bearing = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
                 float past = Mathf.Repeat(_prevBlade - bearing, 360f); // (1.43.4: once a turn; 180 was twice)
                 if (past > 0f && past <= swept) Cut(hs, col, center, Plugin.SpinDamage.Value);
+                if (Now == Kind.None) return;
             }
         }
         _prevBlade = blade;
@@ -447,6 +456,14 @@ internal static class Special
         var target = col.bounds.center;
         if (!Clear(center + Vector3.up * 0.3f, target, hs)) return;
         HitAt[hs.Pointer] = _turned;
+        // Iskander's guard (EnemyGuard): half the damage, or none. Each turn of the spin is a blow of its own.
+        var guard = EnemyGuard.Meets(hs, Now == Kind.Spin);
+        if (guard == Guarded.Perfect)
+        {
+            Stunned.By(hs);
+            return;
+        }
+        if (guard == Guarded.Normal) amount *= Plugin.BladeBlockLets.Value;
         int damage = Math.Max(1, (int)amount);
         int before = hs.HP;
         var hb = col.GetComponent<HitBox>() ?? col.GetComponentInParent<HitBox>();
@@ -455,6 +472,7 @@ internal static class Special
         try
         {
             if (sword) KillEnergy.Watch();
+            Patches.OnGuard = guard == Guarded.Normal;
             if (Util.Alive(hb)) hb.dodmg(damage, dealer, false, false, false, true);
             else hs.TakeDMG(false, damage, dealer, false, false);
         }
@@ -463,7 +481,11 @@ internal static class Special
             Util.Warn("special-damage", e);
             return;
         }
-        finally { if (sword) KillEnergy.Stop(); }
+        finally
+        {
+            Patches.OnGuard = false;
+            if (sword) KillEnergy.Stop();
+        }
         if (sword) KillEnergy.PaySword();
         _hitCount++;
         bool killed = Util.Alive(hs) && hs.dead;

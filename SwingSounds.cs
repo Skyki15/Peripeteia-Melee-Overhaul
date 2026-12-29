@@ -56,6 +56,9 @@ internal static class SwingSounds
         m.wooshSound = Clips[i];
     }
 
+    /// <summary>How many there are.</summary>
+    public static int Count { get { Load(); return Clips.Count; } }
+
     /// <summary>One of the two-handed swing sounds, not the last one again (null: none, or the setting is off).</summary>
     public static AudioClip Pick()
     {

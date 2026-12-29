@@ -43,11 +43,13 @@ internal static class KatanaEditor
     // (1.29.0) And the Sword of Stalingrad's and the hook's.
     private static string FileOf(KatanaMoves.Weapon w) => Path.Combine(Paths.ConfigPath, Plugin.Guid + w switch
     {
-        KatanaMoves.Weapon.Stalingrad => ".stalingrad-poses.txt", KatanaMoves.Weapon.Hook => ".hook-poses.txt", _ => ".sabre-poses.txt",
+        KatanaMoves.Weapon.Stalingrad => ".stalingrad-poses.txt", KatanaMoves.Weapon.Hook => ".hook-poses.txt",
+        KatanaMoves.Weapon.Iskander => NpcMoves.Iskander.File, _ => ".sabre-poses.txt",
     });
     private static string FileShownOf(KatanaMoves.Weapon w) => @"BepInEx\config\community.peripeteia.meleeoverhaul" + w switch
     {
-        KatanaMoves.Weapon.Stalingrad => ".stalingrad-poses.txt", KatanaMoves.Weapon.Hook => ".hook-poses.txt", _ => ".sabre-poses.txt",
+        KatanaMoves.Weapon.Stalingrad => ".stalingrad-poses.txt", KatanaMoves.Weapon.Hook => ".hook-poses.txt",
+        KatanaMoves.Weapon.Iskander => NpcMoves.Iskander.File, _ => ".sabre-poses.txt",
     };
     private const string AttackFileShown = @"BepInEx\config\community.peripeteia.meleeoverhaul.katana-attacks.txt";
     // 1.7.0's file (attack 1 only, lines without "attack1."): still read, before the new one.
@@ -65,7 +67,9 @@ internal static class KatanaEditor
     /// <summary>The editor has another weapon's moves open (the Sabre's, the Stalingrad's or the hook's), not the Katana's.</summary>
     private static bool Other => _attack && KatanaMoves.WeaponOf(_atk) != KatanaMoves.Weapon.Katana; // (1.43.0: the Katana's guard is move 29)
     private static KatanaMoves.Weapon Wpn => KatanaMoves.WeaponOf(_atk);
-    private static string WpnShort => Wpn switch { KatanaMoves.Weapon.Stalingrad => "Stalingrad", KatanaMoves.Weapon.Hook => "Hook", _ => "Sabre" };
+    /// <summary>(1.5.8) It has an enemy's moves open (Iskander's), not hers.</summary>
+    private static bool Npc => _attack && NpcMoves.Is(_atk);
+    private static string WpnShort => Npc ? NpcMoves.Of(_atk).Name : Wpn switch { KatanaMoves.Weapon.Stalingrad => "Stalingrad", KatanaMoves.Weapon.Hook => "Hook", _ => "Sabre" };
     private static string FileShown => Other ? FileShownOf(Wpn) : _attack ? AttackFileShown : _hold ? HoldFileShown : SheathFileShown;
     private static string Thing => Other ? $"{WpnShort} poses" : _attack ? "Katana attacks" : _hold ? "Katana hold" : "Katana sheath";
 
@@ -105,7 +109,7 @@ internal static class KatanaEditor
         ReadFile(AttackFile, AttackFileShown, TakeAttack);
         read = ReadFile(AttackFile, AttackFileShown, TakeAttack);
         if (read >= 0) Plugin.L.LogInfo($"Katana attacks: {read} value(s) read from {AttackFileShown}: {Describe(MAttack)}.");
-        foreach (var w in new[] { KatanaMoves.Weapon.Sabre, KatanaMoves.Weapon.Stalingrad, KatanaMoves.Weapon.Hook })
+        foreach (var w in new[] { KatanaMoves.Weapon.Sabre, KatanaMoves.Weapon.Stalingrad, KatanaMoves.Weapon.Hook, KatanaMoves.Weapon.Iskander })
         {
             read = ReadFile(FileOf(w), FileShownOf(w), TakeAttack);
             if (read >= 0) Plugin.L.LogInfo($"{w} poses: {read} value(s) read from {FileShownOf(w)}.");
@@ -192,7 +196,14 @@ internal static class KatanaEditor
             var sb = new StringBuilder();
             if (Other)
             {
-                if (Wpn == KatanaMoves.Weapon.Stalingrad)
+                if (Npc)
+                {
+                    sb.AppendLine($"# Melee Overhaul: how {WpnShort} fights with his sword. Made with the Melee Editor in game (End while you look at him).");
+                    sb.AppendLine("# iskander1 = slash right to left, iskander2 = slash left to right: wind = the wind-up, start, middle, end = the cut.");
+                    sb.AppendLine("# iskanderguard = his guard, iskanderstance = how he stands ready between his slashes. iskanderjump = the slam of his leap: wind = the sword over his head in the air. All lines are about him, not her.");
+                    sb.AppendLine("# elbows = degrees the right / left elbow is swung out and up, the hands stay where they are (the third number isn't used).");
+                }
+                else if (Wpn == KatanaMoves.Weapon.Stalingrad)
                 {
                     sb.AppendLine("# Melee Overhaul: the Sword of Stalingrad's slashes, jump attack, spin cut and guard. Made with the Melee Editor in game (End with it in her hands).");
                     sb.AppendLine("# stal1 = slash right to left, stal2 = slash left to right, staljump = the jump attack: wind = the wind-up, start, middle, end = the cut.");
@@ -394,7 +405,8 @@ internal static class KatanaEditor
         try { pressed = Input.GetKeyDown(Key); }
         finally { Bypass = false; }
 
-        if (KatanaMoves.OtherInHand is { } held) _lastHeld = held; // (1.34.0: which hip End opens on)
+        if (Npc && Open) { }
+        else if (KatanaMoves.OtherInHand is { } held) _lastHeld = held; // (1.34.0: which hip End opens on)
         else if (Block.KatanaInHand) _lastHeld = KatanaMoves.Weapon.Katana;
         if (!Open)
         {
@@ -404,7 +416,7 @@ internal static class KatanaEditor
         // Closed with its key, out of the level, its setting switched off, or (the hold) the Katana out of her hands.
         // (1.25.0) The Katana put away with the attack editor open: on to "Not equipped", while the sheath shows.
         // (1.34.0) The Sabre / hook put away with its editor open: on to "At her hip", while it hangs there.
-        if (Other && !KatanaMoves.IsHip(_atk) && !KatanaMoves.InHand(_atk))
+        if (Other && !Npc && !KatanaMoves.IsHip(_atk) && !KatanaMoves.InHand(_atk))
         {
             int hip = Wpn == KatanaMoves.Weapon.Hook ? Combo.HookHip : Wpn == KatanaMoves.Weapon.Sabre ? Combo.SabreHip
                     : Wpn == KatanaMoves.Weapon.Stalingrad ? Combo.StalBack : -1;
@@ -434,7 +446,15 @@ internal static class KatanaEditor
             Toast("Melee editor: start or load a game first.");
             return;
         }
-        if (AttackOn && KatanaMoves.OtherInHand is { } other)
+        var man = AttackOn ? NpcMelee.LookedAt() : null;
+        if (man is not null)
+        {
+            // (1.5.8) She looks at somebody who fights with a sword: his moves.
+            _mode = MAttack;
+            int first = NpcMoves.First + Array.IndexOf(NpcMoves.All, man.Who) * NpcMoves.PerFighter;
+            if (_atk < first || _atk >= first + NpcMoves.PerFighter) _atk = first;
+        }
+        else if (AttackOn && KatanaMoves.OtherInHand is { } other)
         {
             // (1.26.0) The Sabre editor: the Sabre's own moves (1.29.0: the Stalingrad's, the hook's).
             _mode = MAttack;
@@ -469,7 +489,7 @@ internal static class KatanaEditor
         else if (SheathOn && Sheath.Showing) _mode = MSheath;
         else
         {
-            Toast(AttackOn || HoldOn ? "Melee editor: she needs a Katana, the Sabre, the Sword of Stalingrad or a hook (Cheat Menu: Items, Weapons)."
+            Toast(AttackOn || HoldOn ? "Melee editor: she needs a Katana, the Sabre, the Sword of Stalingrad or a hook (Cheat Menu: Items, Weapons), or look at Iskander."
                          : "Sheath editor: the sheath only shows while she has a Katana (Cheat Menu: Items, Weapons).");
             return;
         }
@@ -487,12 +507,37 @@ internal static class KatanaEditor
         _dirty = false;
         Open = true;
         Combo.HoldEditing = _hold;
-        Combo.EditAttack = _attack ? _atk : -1;
-        Combo.EditKey = _key;
-        Combo.EditPlay = -1f;
+        FreeView.Around(man is not null);
+        if (man is not null) NpcMelee.EditOpen(man, _atk, _key);
+        ShowPose();
+        if (man is not null) ToggleTime(); // (he'd go on fighting her)
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
         Plugin.L.LogInfo($"Melee editor open ({Thing.ToLowerInvariant()}): {Describe(_mode)}.");
+    }
+
+    /// <summary>The pose picked, on whom it is for, and not playing.</summary>
+    private static void ShowPose()
+    {
+        Combo.EditAttack = _attack && !Npc ? _atk : -1;
+        Combo.EditKey = _key;
+        if (Npc)
+        {
+            NpcMelee.EditMove = _atk;
+            NpcMelee.EditKey = _key;
+        }
+        PlayAt = -1f;
+    }
+
+    /// <summary>Seconds into playing the move, or -1.</summary>
+    private static float PlayAt
+    {
+        get => Npc ? NpcMelee.EditPlay : Combo.EditPlay;
+        set
+        {
+            if (Npc) NpcMelee.EditPlay = value;
+            else Combo.EditPlay = value;
+        }
     }
 
     private static KatanaMoves.Weapon _lastHeld = KatanaMoves.Weapon.Katana;
@@ -509,6 +554,7 @@ internal static class KatanaEditor
         Combo.HoldEditing = false;
         Combo.EditAttack = -1;
         Combo.EditPlay = -1f;
+        NpcMelee.EditClose();
         FreeView.Off();
         _closedFrame = Time.frameCount;
         try
@@ -621,7 +667,7 @@ internal static class KatanaEditor
             return;
         }
         bool on = Values(row).x < 0.5f;
-        Combo.EditPlay = -1f;
+        PlayAt = -1f;
         SetRow(row, new Vector3(on ? 1f : 0f, 0f, 0f));
         if (RowKind(row) == KatanaMoves.Kind.FromGuard)
             Flash(on ? "Guard pose: on. Contact is the guard's pose again (set it in 4 Guard)."
@@ -642,8 +688,7 @@ internal static class KatanaEditor
         CommitTyping();
         if (k >= KeyCount) return;
         _key = Math.Max(0, k);
-        Combo.EditKey = _key;
-        Combo.EditPlay = -1f;
+        ShowPose();
     }
 
     /// <summary>The attacks: show and edit another attack (the same pose of it).</summary>
@@ -654,7 +699,7 @@ internal static class KatanaEditor
         if (KatanaMoves.WeaponOf(a) != KatanaMoves.WeaponOf(_atk)) return; // (each weapon's moves stay apart)
         if (a >= KatanaMoves.SabreFirst && !KatanaMoves.Shows(a))
         {
-            Flash($"That one needs {KatanaMoves.WeaponName(KatanaMoves.WeaponOf(a))} in her hands.");
+            Flash($"That one needs {KatanaMoves.WeaponName(KatanaMoves.WeaponOf(a))} in {(Npc ? "his" : "her")} hands.");
             return;
         }
         if (a < KatanaMoves.SabreFirst && a != KatanaMoves.Stowed && !Block.KatanaInHand)
@@ -672,9 +717,7 @@ internal static class KatanaEditor
         _sel = Math.Min(_sel, KatanaMoves.Rows(_atk) - 1);
         _comp = Math.Min(_comp, MaxComp(_sel));
         _key = Math.Min(_key, KeyCount - 1);
-        Combo.EditAttack = _atk;
-        Combo.EditKey = _key;
-        Combo.EditPlay = -1f;
+        ShowPose();
     }
 
     /// <summary>The attacks: play the picked attack slowly, then back to the picked pose.</summary>
@@ -686,7 +729,7 @@ internal static class KatanaEditor
             Flash("Nothing to play: it shows as it is.");
             return;
         }
-        Combo.EditPlay = 0f;
+        PlayAt = 0f;
     }
 
     private static void ToggleTime()
@@ -847,7 +890,7 @@ internal static class KatanaEditor
     /// </summary>
     private static void ChangeAttack(int row, int button, float dx, float dy, float mult)
     {
-        Combo.EditPlay = -1f; // (back to the picked pose, to see the change)
+        PlayAt = -1f; // (back to the picked pose, to see the change)
         if (!RowUsed(row)) return;
         if (_atk == KatanaMoves.Ready && row < 2)
         {
@@ -887,6 +930,7 @@ internal static class KatanaEditor
                 {
                     var frame = kind is KatanaMoves.Kind.GuardPlace or KatanaMoves.Kind.HoldPlace ? SlotParentFrame()
                               : kind == KatanaMoves.Kind.CarryPlace ? SwordWorldFrame()
+                              : Npc ? NpcMelee.EditChest(_atk, _key)
                               : kind is KatanaMoves.Kind.Hand or KatanaMoves.Kind.StabHand ? Combo.EditHandFrame(_atk, _key)
                               : kind is KatanaMoves.Kind.Slide or KatanaMoves.Kind.PoseLPlace or KatanaMoves.Kind.GuardRSlide or KatanaMoves.Kind.GuardLSlide ? SwordWorldFrame()
                               : kind == KatanaMoves.Kind.PoseLSheath ? Sheath.WorldRotation : BodyWorldFrame();
@@ -896,7 +940,7 @@ internal static class KatanaEditor
                 }
                 case KatanaMoves.Kind.Blade:
                 {
-                    var frame = Combo.EditViewFrame();
+                    var frame = Npc ? NpcMelee.EditFace : Combo.EditViewFrame();
                     if (frame is null) return;
                     var drag = Quaternion.Inverse(frame.Value) * world;
                     var axis = Vector3.Cross(v, drag); // turning about this moves the tip the way the mouse went
@@ -1415,14 +1459,14 @@ internal static class KatanaEditor
         float y = Y0 + TitleH + 6f;
         bool shows = _attack ? AttackShows : _hold ? Block.KatanaInHand : Sheath.Showing;
         string state = _attack
-            ? !shows ? (Other ? $"she has no {WpnShort} in her hands now" : "she has no Katana in her hands now")
+            ? !shows ? (Npc ? "he has no sword in his hands now" : Other ? $"she has no {WpnShort} in her hands now" : "she has no Katana in her hands now")
               : _atk is Combo.SabreGuard or Combo.StalGuard || (_atk == KatanaMoves.Guard && Combo.EditPlay < 0f) ? "showing: the guard (held up while this is open)"
               : _atk == Combo.HookRest ? "showing: the hook as she holds it, not attacking"
               : _atk == Combo.StalHold ? "showing: the Stalingrad as she holds it, not attacking"
               : KatanaMoves.IsHip(_atk) ? $"showing: {MoveName(_atk)} (while it isn't in her hands)"
               : _atk == Combo.SabreCarry ? "showing: the carry (she lets it hang while she isn't attacking)"
               : _atk == KatanaMoves.Stowed ? "showing: the sheath as it hangs while the Katana isn't in her hands"
-              : Combo.EditPlay >= 0f ? $"playing {MoveName(_atk)} slowly" : $"showing: {MoveName(_atk)}, {KatanaMoves.KeyNames(_atk)[_key].ToLowerInvariant()}"
+              : PlayAt >= 0f ? $"playing {MoveName(_atk)} slowly" : $"showing: {MoveName(_atk)}, {KatanaMoves.KeyNames(_atk)[_key].ToLowerInvariant()}"
             : _hold
             ? shows ? "the Katana held ready (she keeps it out while this is open)" : "she has no Katana in her hands now"
             : shows ? "the Katana's sheath at her left hip" : "the sheath isn't showing now (she needs a Katana)";
@@ -1431,7 +1475,7 @@ internal static class KatanaEditor
         y += 24f;
 
         Button(new Rect(X0 + Pad, y, 200f, 24f), _timeStopped ? "Time: stopped (T)" : "Time: running (T)", ToggleTime, _timeStopped);
-        if (_attack) Button(new Rect(X0 + Pad + 204f, y, 120f, 24f), "Play (P)", Play, Combo.EditPlay >= 0f);
+        if (_attack) Button(new Rect(X0 + Pad + 204f, y, 120f, 24f), "Play (P)", Play, PlayAt >= 0f);
         Button(new Rect(X0 + W - Pad - 120f, y, 120f, 24f), FreeView.On ? "View: free (V)" : "View: game (V)",
             () => Flash(FreeView.Toggle()), FreeView.On);
         y += 32f;
@@ -1487,7 +1531,7 @@ internal static class KatanaEditor
 
         GUI.Label(new Rect(X0 + Pad, y, W - 2f * Pad, _attack ? HelpH + 42f : HelpH), _attack
             ? (Other ? $"1-{Math.Max(4, KeyCount)} or Tab = pose, Shift+1-{KatanaMoves.MovesOf(Wpn).Length} = move" : "1-5 or Tab = pose, Shift+1-9, Shift+0, G (guard), H, J (parries) = move") + ", P = play it slowly. V = free camera (middle drag turns, " +
-              "Shift+middle slides, wheel zooms, WASD/QE fly). Drag in the view: left button = move her hand on the screen / " +
+              $"Shift+middle slides, wheel zooms, WASD/QE fly). Drag in the view: left button = move {(Npc ? "his" : "her")} hand on the screen / " +
               "the blade's tip follows the mouse / turn (left-right) and lean (up-down); right button = toward-away. " +
               "Shift x10, Alt x50, Ctrl x0.1. Click X/Y/Z to change one number; click it again or Enter to type. " +
               "Up/Down = line, R = reset line."
@@ -1657,10 +1701,20 @@ internal static class KatanaEditor
             help = "0, 0, 0 = straight back, edge up. Left drag swings the end (left-right) and tilts it (up-down); " +
                    "right drag turns it round its length.";
         }
+        if (Npc)
+        {
+            title = His(title);
+            now = His(now);
+            help = His(help);
+        }
         GUI.Label(new Rect(r.x + 6f, r.y + 2f, r.width - 12f, 18f), title, Ui.InfoTitle);
         GUI.Label(new Rect(r.x + 6f, r.y + 20f, r.width - 12f, 16f), now, Ui.Info);
         GUI.Label(new Rect(r.x + 6f, r.y + 38f, r.width - 12f, r.height - 40f), help, Ui.Help);
     }
+
+    /// <summary>(1.5.8) The info box's words when they're about him.</summary>
+    private static string His(string text) => text.Replace("turns her,", "turns him,").Replace("leans her", "leans him")
+        .Replace("Her ", "His ").Replace(" her ", " his ").Replace("she ", "he ");
 
     /// <summary>The info box for the ready hold, the grip and the sheathed idle.</summary>
     private static void AttackInfo(KatanaMoves.Kind kind, out string title, out string now, out string help)

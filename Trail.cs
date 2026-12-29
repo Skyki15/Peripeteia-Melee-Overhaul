@@ -11,7 +11,7 @@ namespace MeleeOverhaul;
 /// A white trail behind the sabre while it strikes: a ribbon spanning the blade (from just above the guard to the
 /// tip), recorded every frame at the blade's final place (after the body pose, the carry and dual wield) and kept
 /// for TrailTime seconds in the world, fading with age and toward the guard. Between recorded frames the edges are
-/// smoothed (Catmull-Rom), so a fast arc stays round.
+/// smoothed (Catmull-Rom), so a fast arc stays round. The same behind the blades of others who strike (Emit; NpcTrails).
 ///
 /// HDRP renders only its own shaders, so the material is a copy of one of the game's own see-through materials
 /// (HDRP/Unlit, else its particle shader graphs), turned white (brighter than white with TrailGlow above 1, so it
@@ -27,12 +27,34 @@ internal static class Trail
     }
 
     private const int MaxSamples = 64, MaxSub = 6;
+    private const int MaxOthers = 12;
     private const float BaseAt = 0.12f; // where the ribbon starts along the blade (0 = hand, 1 = tip)
 
-    private static readonly List<Sample> Samples = new();
-    private static GameObject _go;
-    private static Mesh _mesh;
-    private static MeshRenderer _renderer;
+    /// <summary>One blade's ribbon.</summary>
+    private sealed class Ribbon
+    {
+        public IntPtr Of; // whose blade (hers: zero)
+        public readonly List<Sample> Samples = new();
+        public GameObject Go;
+        public Mesh Mesh;
+        public MeshRenderer Renderer;
+
+        public void Add(Vector3 from, Vector3 to, float now)
+        {
+            if (Samples.Count > 0 && Samples[Samples.Count - 1].Time >= now) Samples.RemoveAt(Samples.Count - 1); // (the game stands still)
+            Samples.Add(new Sample { Base = from, Tip = to, Time = now });
+            if (Samples.Count > MaxSamples) Samples.RemoveAt(0);
+        }
+
+        public void Hide()
+        {
+            Samples.Clear();
+            if (Util.Alive(Renderer)) Renderer.enabled = false;
+        }
+    }
+
+    private static readonly Ribbon Hers = new();
+    private static readonly List<Ribbon> Others = new(); // (used again and again)
     private static Material _material;
     private static bool _usesTexture, _searched, _failed;
     private static float _nextSearch;
@@ -47,8 +69,39 @@ internal static class Trail
 
     public static void Clear()
     {
-        Samples.Clear();
-        if (Util.Alive(_renderer)) _renderer.enabled = false;
+        Hers.Hide();
+        foreach (var r in Others) r.Hide();
+    }
+
+    /// <summary>
+    /// Somebody else's blade strikes: where it is in this frame (its foot and its tip). Before Late; a strike is a new one
+    /// after a pause.
+    /// </summary>
+    public static void Emit(IntPtr whose, Vector3 foot, Vector3 tip)
+    {
+        if (!Plugin.Enabled.Value || !Plugin.TrailEnabled.Value) return;
+        Ribbon mine = null, free = null;
+        foreach (var r in Others)
+        {
+            if (r.Samples.Count == 0) free = r;
+            else if (r.Of == whose) mine = r;
+        }
+        if (mine is not null && Time.time - mine.Samples[mine.Samples.Count - 1].Time > 0.05f + Time.deltaTime) mine.Samples.Clear();
+        if (mine is null && free is null)
+        {
+            if (Others.Count >= MaxOthers) return;
+            Others.Add(free = new Ribbon());
+        }
+        mine ??= free;
+        mine.Of = whose;
+        mine.Add(foot, tip, Time.time);
+    }
+
+    /// <summary>That blade's trail is gone at once (it's put somewhere else).</summary>
+    public static void Forget(IntPtr whose)
+    {
+        foreach (var r in Others)
+            if (r.Of == whose && r.Samples.Count > 0) r.Hide();
     }
 
     /// <summary>After everything has placed the sabre for this frame (CameraPivot.LateUpdate postfix, last).</summary>
@@ -69,62 +122,76 @@ internal static class Trail
             var rot = slot.rotation;
             var tip = slot.position + rot * tipLocal;
             var hand = slot.position + rot * handLocal;
-            Samples.Add(new Sample { Base = Vector3.Lerp(hand, tip, BaseAt), Tip = tip, Time = now });
-            if (Samples.Count > MaxSamples) Samples.RemoveAt(0);
+            Hers.Add(Vector3.Lerp(hand, tip, BaseAt), tip, now);
         }
-        while (Samples.Count > 0 && now - Samples[0].Time > life) Samples.RemoveAt(0);
-        if (Samples.Count < 2)
-        {
-            if (Util.Alive(_renderer)) _renderer.enabled = false;
-            return;
-        }
-        if (!Ready(sabre ?? Block.DrawnSabre())) return;
-        Build(now, life);
+        Show(Hers, now, life, sabre);
+        foreach (var r in Others) Show(r, now, life, null);
     }
 
-    private static bool Ready(meleeWeapon sabre)
+    private static void Show(Ribbon r, float now, float life, meleeWeapon sabre)
     {
-        if (Util.Alive(_go) && Util.Alive(_mesh) && Util.Alive(_renderer) && Util.Alive(_material)) return true;
-        if (_failed && Time.unscaledTime < _nextSearch) return false;
-        _material = MakeMaterial();
+        while (r.Samples.Count > 0 && now - r.Samples[0].Time > life) r.Samples.RemoveAt(0);
+        if (r.Samples.Count < 2)
+        {
+            if (r.Renderer is not null && Util.Alive(r.Renderer)) r.Renderer.enabled = false;
+            return;
+        }
+        if (Ready(r, sabre)) Build(r, now, life);
+    }
+
+    private static bool Ready(Ribbon r, meleeWeapon sabre)
+    {
         if (!Util.Alive(_material))
         {
-            _failed = true;
-            _nextSearch = Time.unscaledTime + 10f;
-            return false;
+            if (_failed && Time.unscaledTime < _nextSearch) return false;
+            _material = MakeMaterial();
+            _failed = !Util.Alive(_material);
+            if (_failed)
+            {
+                _nextSearch = Time.unscaledTime + 10f;
+                return false;
+            }
+            if (Util.Alive(Hers.Renderer)) Hers.Renderer.sharedMaterial = _material;
+            foreach (var o in Others)
+                if (Util.Alive(o.Renderer)) o.Renderer.sharedMaterial = _material;
         }
-        _failed = false;
+        if (Util.Alive(r.Go) && Util.Alive(r.Mesh) && Util.Alive(r.Renderer)) return true;
 
-        _go = new GameObject("MeleeOverhaul Trail");
-        Object.DontDestroyOnLoad(_go);
-        _go.hideFlags = HideFlags.HideAndDontSave;
-        if (Util.Alive(sabre)) _go.layer = sabre.gameObject.layer;
-        var filter = _go.AddComponent<MeshFilter>();
-        _renderer = _go.AddComponent<MeshRenderer>();
-        _renderer.sharedMaterial = _material;
-        _renderer.shadowCastingMode = ShadowCastingMode.Off;
-        _renderer.receiveShadows = false;
-        _mesh = new Mesh { name = "MeleeOverhaul Trail" };
-        _mesh.MarkDynamic();
-        filter.sharedMesh = _mesh;
+        r.Go = new GameObject("MeleeOverhaul Trail");
+        Object.DontDestroyOnLoad(r.Go);
+        r.Go.hideFlags = HideFlags.HideAndDontSave;
+        if (ReferenceEquals(r, Hers))
+        {
+            sabre ??= Block.DrawnSabre();
+            if (Util.Alive(sabre)) r.Go.layer = sabre.gameObject.layer;
+        }
+        var filter = r.Go.AddComponent<MeshFilter>();
+        r.Renderer = r.Go.AddComponent<MeshRenderer>();
+        r.Renderer.sharedMaterial = _material;
+        r.Renderer.shadowCastingMode = ShadowCastingMode.Off;
+        r.Renderer.receiveShadows = false;
+        r.Mesh = new Mesh { name = "MeleeOverhaul Trail" };
+        r.Mesh.MarkDynamic();
+        filter.sharedMesh = r.Mesh;
         return true;
     }
 
     // ------------------------------------------------------------------ the ribbon
 
-    private static void Build(float now, float life)
+    private static void Build(Ribbon r, float now, float life)
     {
+        var samples = r.Samples;
         // Smoothed edges: each recorded step split by how far the tip turned.
         EdgeA.Clear();
         EdgeB.Clear();
         EdgeT.Clear();
-        int n = Samples.Count;
+        int n = samples.Count;
         for (int i = 0; i < n - 1; i++)
         {
-            var p0 = Samples[Math.Max(0, i - 1)];
-            var p1 = Samples[i];
-            var p2 = Samples[i + 1];
-            var p3 = Samples[Math.Min(n - 1, i + 2)];
+            var p0 = samples[Math.Max(0, i - 1)];
+            var p1 = samples[i];
+            var p2 = samples[i + 1];
+            var p3 = samples[Math.Min(n - 1, i + 2)];
             float angle = Vector3.Angle(p1.Tip - p1.Base, p2.Tip - p2.Base);
             float move = (p2.Tip - p1.Tip).magnitude;
             int sub = Math.Clamp((int)Math.Max(angle / 6f, move / 0.08f), 1, MaxSub);
@@ -136,9 +203,9 @@ internal static class Trail
                 EdgeT.Add(Mathf.Lerp(p1.Time, p2.Time, t));
             }
         }
-        EdgeA.Add(Samples[n - 1].Base);
-        EdgeB.Add(Samples[n - 1].Tip);
-        EdgeT.Add(Samples[n - 1].Time);
+        EdgeA.Add(samples[n - 1].Base);
+        EdgeB.Add(samples[n - 1].Tip);
+        EdgeT.Add(samples[n - 1].Time);
 
         int m = EdgeA.Count;
         int vc = m * 2, tc = (m - 1) * 12;
@@ -174,15 +241,15 @@ internal static class Trail
             _tris[t++] = c; _tris[t++] = d; _tris[t++] = b;
         }
 
-        _mesh.Clear();
-        _mesh.vertices = _verts;
-        _mesh.uv = _uvs;
-        _mesh.colors = _colors;
-        _mesh.triangles = _tris;
-        _mesh.RecalculateBounds();
-        _go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        r.Mesh.Clear();
+        r.Mesh.vertices = _verts;
+        r.Mesh.uv = _uvs;
+        r.Mesh.colors = _colors;
+        r.Mesh.triangles = _tris;
+        r.Mesh.RecalculateBounds();
+        r.Go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
         Tint(_material, opacity);
-        _renderer.enabled = true;
+        r.Renderer.enabled = true;
     }
 
     private static Vector3 CatmullRom(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
