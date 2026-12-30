@@ -46,8 +46,8 @@ internal static partial class NpcMelee
     {
         if (!Plugin.Enabled.Value || !Refs.InLevel || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return false;
         if (EditMove >= 0 && ReferenceEquals(m, EditMan)) return false;
-        if (m.Leap is not null || Shaken(m) || Distance(m) < ThrowSpace) return false;
-        if ((m.On && m.Act is not (Act.Stance or Act.Guard)) || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Shotgun) return false;
+        if (m.Leap is not null || Shaken(m) || Shooting(m) || Distance(m) < ThrowSpace) return false;
+        if ((m.On && m.Act is not (Act.Stance or Act.Guard)) || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot) return false;
         if (m.Act == Act.Guard && Time.time < m.Until && !m.ForShots) return false; // (it's up against a blow)
         m.Until = Math.Min(m.Until, Time.time);
         m.ThrowAt = Time.time;

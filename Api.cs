@@ -31,7 +31,8 @@ public static class Api
 
     /// <summary>
     /// What this enemy is doing with the moves he has from here: 0 = he has none (he strikes as the game has it), 1 = ready to strike,
-    /// 2 = a pause after his last blows, 3 = striking, 4 = his guard is up, 5 = leaping (he's moved from here).
+    /// 2 = a pause after his last blows, 3 = striking, 4 = his guard is up, 5 = leaping or stabbing (he's moved from here),
+    /// 6 = with his shotgun in his left hand (he only walks; while he reloads it, EnemyLoads, he stands still).
     /// </summary>
     public static int EnemyBlade(EnemyController enemy)
     {
@@ -48,7 +49,7 @@ public static class Api
 
     /// <summary>
     /// What this enemy sees in her just now, blade against blade: 0 = nothing special, 1 = her guard is up, so he waits before he strikes
-    /// (go round her), 2 = she has just swung past him, now is the moment (go in).
+    /// (go round her), 2 = she has just swung past him, now is the moment (go in), 3 = she heals before his eyes (go in).
     /// </summary>
     public static int EnemySees(EnemyController enemy)
     {
@@ -109,6 +110,42 @@ public static class Api
         catch (Exception e)
         {
             Util.Warn("api-throw", e);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The reload of his shotgun: 0 = nothing to reload (he has none, or there's still a shell in it), 1 = it's empty, 2 = he's reloading it. He does
+    /// that only while she's out of his sight, and breaks it off when she comes out. Whoever asks every frame leads him: he begins once <paramref name="here"/>
+    /// is true (he's in cover). If nobody asks, he does it where he stands.
+    /// </summary>
+    public static int EnemyLoads(EnemyController enemy, bool here)
+    {
+        try
+        {
+            return Util.Alive(enemy) ? NpcMelee.Loads(enemy.Pointer, here) : 0;
+        }
+        catch (Exception e)
+        {
+            Util.Warn("api-loads", e);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// He has just reloaded his shotgun, or is at it: asked every frame, he doesn't put it back to his hip then, but waits with it, aimed at
+    /// <paramref name="at"/> (where she'll come out), and fires as soon as she does. Once nobody asks any more he puts it away.
+    /// False: he hasn't got it in his hand for that.
+    /// </summary>
+    public static bool EnemyWaits(EnemyController enemy, Vector3 at)
+    {
+        try
+        {
+            return Util.Alive(enemy) && NpcMelee.WaitsForHer(enemy.Pointer, at);
+        }
+        catch (Exception e)
+        {
+            Util.Warn("api-waits", e);
             return false;
         }
     }

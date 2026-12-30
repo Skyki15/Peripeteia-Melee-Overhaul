@@ -6,7 +6,7 @@ using UnityEngine.AI;
 namespace MeleeOverhaul;
 
 /// <summary>
-/// A swordsman's leap (1.5.8, 2026-12-26): from more than 20 m away he
+/// A swordsman's leap (1.5.8, 2026-12-26): from 26 to 40 m away he
 /// gathers himself, jumps high up and over to her with the sword over his head, and it comes down as he lands in front of her,
 /// her own jump attack with the Sword of Stalingrad (Plunge). It is what closes the distance.
 ///
@@ -20,9 +20,9 @@ namespace MeleeOverhaul;
 /// </summary>
 internal static partial class NpcMelee
 {
-    // Metres to her: he leaps from more than the first, and no farther than the second (2026-12-29; from nearer he
-    // throws a grenade). When she isn't looking at him the third is enough, after a grenade of his as well.
-    private const float LeapFrom = 20f, LeapMost = 60f, LeapUnseen = 10f;
+    // Metres to her: he leaps from more than the first, and no farther than the second (the user's numbers, 2026-12-29; from
+    // nearer he throws a grenade). When she isn't looking at him the third is enough, after a grenade of his as well.
+    private const float LeapFrom = 26f, LeapMost = 40f, LeapUnseen = 10f;
     private const float InView = 75f, ViewSlack = 8f;   // degrees off the middle of her view: up to there she's looking at him
     private const float LookedAway = 0.3f;              // seconds that she has to look away (not just a glance round)
     private const float LeapHigh = 5f, LeapLow = 3f;    // metres up, and at least (she jumps 2.7 m)
@@ -66,10 +66,10 @@ internal static partial class NpcMelee
     private static int _leapLogs, _noLeapLogs;
     private static float _noLeapSaid = -10f;
 
-    /// <summary>In Update: she's far away and he could leap at her; his shotgun waits for it then (his script asks for it all the time).</summary>
+    /// <summary>In Update: she's far away and he could leap at her; the game's own shot waits for it then (his script asks for it all the time).</summary>
     private static bool WantsLeap(Man m)
     {
-        if (!Plugin.Enabled.Value || !m.Whole || m.Leap is not null || m.Act is Act.Wind or Act.Cut || Throwing(m) || Time.time < m.NoLeapTill
+        if (!Plugin.Enabled.Value || !m.Whole || m.Leap is not null || m.Act is Act.Wind or Act.Cut || Throwing(m) || Shooting(m) || Time.time < m.NoLeapTill
             || !Fighting(m) || (Time.time < m.Until && !m.ForShots) || EnemyGuard.LeapWaits(m) > 0f)
         {
             m.FarAt = -1f;
@@ -165,7 +165,7 @@ internal static partial class NpcMelee
             return;
         }
         if (!WantsLeap(m)) return;
-        if (Shaken(m) || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Shotgun || !Plan(m, out leap)) return;
+        if (Shaken(m) || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot || !Plan(m, out leap)) return;
         if (!m.On) Take(m);
         m.Leap = leap;
         m.Left = 0;

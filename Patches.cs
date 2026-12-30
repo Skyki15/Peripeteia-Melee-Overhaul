@@ -69,13 +69,20 @@ internal static class Patches
             new HarmonyMethod(typeof(Patches), nameof(ShakenPostfix)) { priority = Priority.First });
         bool hands = TryPatch(AccessTools.Method(typeof(IKControl), nameof(IKControl.OnAnimatorIK)),
             new HarmonyMethod(typeof(Patches), nameof(EnemyHandsPrefix)));
-        Plugin.L.LogInfo($"Enemy guard hooks: head {heads}/1, hands {hands}, flinch {shakes}");
+        // (Last: then his pace is what every other mod has made of it.)
+        bool walks = TryPatch(AccessTools.Method(typeof(EnemyController), nameof(EnemyController.Update)), null,
+            new HarmonyMethod(typeof(Patches), nameof(EnemyUpdated)) { priority = Priority.Last });
+        Plugin.L.LogInfo($"Enemy guard hooks: head {heads}/1, hands {hands}, flinch {shakes}, walk {walks}");
         bool bullets = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
             new HarmonyMethod(typeof(Patches), nameof(ShotPrefix)), new HarmonyMethod(typeof(Patches), nameof(ShotPostfix)));
         // (Last: then the way of the bullet is what every other mod has made of it.)
         bool stops = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
             new HarmonyMethod(typeof(Patches), nameof(GuardedShotPrefix)) { priority = Priority.Last });
         Plugin.L.LogInfo($"Enemy guard against bullets: {stops}");
+        // She heals, out of her hand or straight out of the inventory: Iskander sees it (NpcAim).
+        bool cures = TryPatch(AccessTools.Method(typeof(ConsumableItem), nameof(ConsumableItem.use)),
+            new HarmonyMethod(typeof(Patches), nameof(CurePrefix)), new HarmonyMethod(typeof(Patches), nameof(CurePostfix)));
+        Plugin.L.LogInfo($"Healing hook: {cures}");
         bool melee = TryPatch(AccessTools.Method(typeof(meleeWeapon), nameof(meleeWeapon.OnCollisionEnter)),
             new HarmonyMethod(typeof(Patches), nameof(MeleePrefix)), new HarmonyMethod(typeof(Patches), nameof(MeleePostfix)));
         bool blades = TryPatch(AccessTools.Method(typeof(damagearea), nameof(damagearea.OnTriggerStay)),
@@ -193,6 +200,20 @@ internal static class Patches
     {
         try { VendorStock.BeforeLoot(__instance); }
         catch (Exception e) { Util.Warn("vendor", e); }
+    }
+
+    private static void CurePrefix(ConsumableItem __instance, out int __state)
+    {
+        __state = 0;
+        try { __state = __instance.currentUses; }
+        catch (Exception e) { Util.Warn("cure", e); }
+    }
+
+    private static void CurePostfix(ConsumableItem __instance, int __state)
+    {
+        // (One use fewer: it did something. At full health it doesn't.)
+        try { if (__instance.currentUses < __state) NpcMelee.SheUsed(__instance); }
+        catch (Exception e) { Util.Warn("cure", e); }
     }
 
     private static void VendorPrefix(shop __instance)
@@ -323,6 +344,13 @@ internal static class Patches
     {
         try { Stagger.After(__instance, __state); }
         catch (Exception e) { Util.Warn("stagger", e); }
+    }
+
+    /// <summary>The game has moved an enemy on: Iskander walks with his shotgun (NpcWalk).</summary>
+    private static void EnemyUpdated(EnemyController __instance)
+    {
+        try { NpcMelee.AfterGame(__instance); }
+        catch (Exception e) { Util.Warn("npc-walk", e); }
     }
 
     /// <summary>Before an enemy's hands are laid on the weapon (IKControl.OnAnimatorIK).</summary>
@@ -502,7 +530,7 @@ internal static class Patches
             // The stab carries her 3 to 8 m forward (StabDash).
             var drawn = Block.DrawnSabre();
             if (drawn is null || drawn.Pointer != __instance.Pointer) return;
-            if (Combo.GameStab) EnemyGuard.DashStarts(Special.ViewForward(Refs.Movement), StabDash.LongestSeconds);
+            if (Combo.GameStab) EnemyGuard.DashStarts(Special.ViewForward(Refs.Movement), StabDash.LongestSeconds, true);
             else EnemyGuard.AttackStarts(4f);
         }
         catch (Exception e) { Util.Warn("enemy-guard", e); }

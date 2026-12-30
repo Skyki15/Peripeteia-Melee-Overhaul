@@ -27,6 +27,9 @@ internal static partial class NpcMelee
         public Vector3 Weight;     // his hips ahead, down, right
         public Vector3 Elbows;     // the right and the left elbow swung out
         public float Aim;          // the whole strike tipped down (degrees)
+        public float Stride;       // how far his feet are in their own places (0 where the animation has them .. 1)
+        public Vector3 FootL, FootR, FeetOut; // those (NpcMoves.Pose)
+        public float Tilt;         // the blade tipped toward his knuckles in his fists (degrees)
     }
 
     internal struct Saved
@@ -63,6 +66,7 @@ internal static partial class NpcMelee
         {
             Hand = Quaternion.AngleAxis(p.Twist, Vector3.up) * p.Hand, Blade = p.Blade, Roll = roll,
             Twist = p.Twist, Lean = p.Lean, Weight = p.Weight, Elbows = p.Elbows, Aim = aim,
+            Stride = p.Stride ? 1f : 0f, FootL = p.FootL, FootR = p.FootR, FeetOut = p.FeetOut, Tilt = p.Tilt,
         };
     }
 
@@ -80,17 +84,26 @@ internal static partial class NpcMelee
         Quaternion.AngleAxis(roll, blade) * Quaternion.FromToRotation(Vector3.up, blade) * Quaternion.Inverse(Quaternion.LookRotation(who.Edge, who.Along));
 
     /// <summary>From one pose to another: the hand swings round his shoulder, the blade turns evenly (as Combo.Blend).</summary>
-    private static Shape Blend(in Shape a, in Shape b, float t) => new()
+    private static Shape Blend(in Shape a, in Shape b, float t)
     {
-        Hand = Vector3.Slerp(a.Hand, b.Hand, t),
-        Blade = Vector3.Slerp(a.Blade, b.Blade, t),
-        Roll = Mathf.Lerp(a.Roll, b.Roll, t),
-        Twist = Mathf.Lerp(a.Twist, b.Twist, t),
-        Lean = Mathf.Lerp(a.Lean, b.Lean, t),
-        Weight = Vector3.Lerp(a.Weight, b.Weight, t),
-        Elbows = Vector3.Lerp(a.Elbows, b.Elbows, t),
-        Aim = Mathf.Lerp(a.Aim, b.Aim, t),
-    };
+        float feet = a.Stride <= 0f ? 1f : b.Stride <= 0f ? 0f : t; // (a pose without places for his feet has none to mix in)
+        return new Shape
+        {
+            Hand = Vector3.Slerp(a.Hand, b.Hand, t),
+            Blade = Vector3.Slerp(a.Blade, b.Blade, t),
+            Roll = Mathf.Lerp(a.Roll, b.Roll, t),
+            Twist = Mathf.Lerp(a.Twist, b.Twist, t),
+            Lean = Mathf.Lerp(a.Lean, b.Lean, t),
+            Weight = Vector3.Lerp(a.Weight, b.Weight, t),
+            Elbows = Vector3.Lerp(a.Elbows, b.Elbows, t),
+            Aim = Mathf.Lerp(a.Aim, b.Aim, t),
+            Tilt = Mathf.Lerp(a.Tilt, b.Tilt, t),
+            Stride = Mathf.Lerp(a.Stride, b.Stride, t),
+            FootL = Vector3.Lerp(a.FootL, b.FootL, feet),
+            FootR = Vector3.Lerp(a.FootR, b.FootR, feet),
+            FeetOut = Vector3.Lerp(a.FeetOut, b.FeetOut, feet),
+        };
+    }
 
     // ------------------------------------------------------------------ his skeleton
 
@@ -304,8 +317,21 @@ internal static partial class NpcMelee
         }
         shape.Twist += m.Arm.Twist; // (a throw: NpcThrow)
         shape.Lean += m.Arm.Lean;
-        float off = m.Arm.Off;
+        float off = m.Arm.Off, gun = 0f, gunElbow = 0f;
+        if (m.Shot is { Off: > 0f } shot) // (his shotgun: NpcShotgun)
+        {
+            gun = Ease(shot.Off);
+            ShotBody(m, shot, ref shape, out gunElbow);
+        }
+        else shot = null;
+        float free = Math.Max(off, gun); // (his left hand off the hilt)
         Vector3 elbowR = Elbow(b.RUpper, b.RLower, b.RHand), elbowL = Elbow(b.LUpper, b.LLower, b.LHand); // (from the game's IK)
+
+        if (shape.Tilt != 0f)
+        {
+            Tip(m, shape.Tilt, ref rightAt, ref rightTurn);
+            Tip(m, shape.Tilt, ref leftAt, ref leftTurn);
+        }
 
         // 1. The hips: their share of the turn, and his weight; the feet back where they were.
         float turn = Mathf.DeltaAngle(chestNow, shape.Twist), hip = turn * HipShare;
@@ -328,10 +354,17 @@ internal static partial class NpcMelee
             looks = Sideways(Quaternion.Inverse(b.Back[^1].rotation) * look);
         }
         var hipQ = Quaternion.AngleAxis(hip, up);
+        var middle = b.Hips.position;
         Remember(b, b.Hips);
         b.Hips.position += face * new Vector3(shape.Weight.z, -shape.Weight.y, shape.Weight.x) * k;
         b.Hips.rotation = hipQ * b.Hips.rotation;
-        if (legs)
+        if (legs && shape.Stride > 0.001f)
+        {
+            float low = Math.Min(rf.y, lf.y); // (on the ground: at a run the other one is up in the air)
+            Step(b, b.LThigh, b.LShin, b.LFoot, lf, lfq, lk, middle + face * shape.FootL * k, low, face, m.Who.LeftFlat, -shape.FeetOut.y, Mathf.Clamp01(shape.Stride * 1.6f));
+            Step(b, b.RThigh, b.RShin, b.RFoot, rf, rfq, rk, middle + face * shape.FootR * k, low, face, m.Who.RightFlat, shape.FeetOut.x, Mathf.Clamp01(shape.Stride * 1.6f - 0.6f));
+        }
+        else if (legs)
         {
             float none = 0f;
             Limb(b, b.RThigh, b.RShin, b.RFoot, rf, rfq, rk, 0f, null, ref none, 0f);
@@ -360,8 +393,8 @@ internal static partial class NpcMelee
             var far = hand - shoulder;
             if (far.magnitude > reachR) hand = shoulder + far.normalized * reachR;
             var left = hand + turned * (leftAt - rightAt) - other;
-            if (left.magnitude <= reachL + off) break; // (off the hilt it doesn't hold him back)
-            if (i < 3) hand -= left.normalized * (left.magnitude - reachL - off);
+            if (left.magnitude <= reachL + free) break; // (off the hilt it doesn't hold him back)
+            if (i < 3) hand -= left.normalized * (left.magnitude - reachL - free);
         }
         root.rotation = turned;
         root.position = hand - turned * rightAt;
@@ -384,9 +417,57 @@ internal static partial class NpcMelee
             leftTo = Vector3.Lerp(leftTo, b.LUpper.position + face * m.Arm.At * k, off);
             poleL = Vector3.Slerp(poleL, face * m.Arm.Pole, off);
         }
-        Limb(b, b.LUpper, b.LLower, b.LHand, leftTo, turned * leftTurn * b.LeftHand, poleL, -shape.Elbows.y * (1f - off), m.Who.LeftRest, ref b.LRoll, RollLeft, off);
+        var leftQ = turned * leftTurn * b.LeftHand;
+        float loose = off;
+        if (gun > 0f)
+        {
+            ShotHand(m, shot, face, k, out var gunAt, out var gunTurn, out var gunPole);
+            leftTo = Over(leftTo, b.LUpper.position + face * ReachBy * k, gunAt, gun); // (round his belly, not through it)
+            leftQ = Quaternion.Slerp(leftQ, gunTurn, gun);
+            poleL = Vector3.Slerp(poleL, gunPole, gun);
+            loose = Math.Max(loose, 2f * gun * (1f - gun)); // (on its way from the one to the other)
+        }
+        Limb(b, b.LUpper, b.LLower, b.LHand, leftTo, leftQ, poleL, -shape.Elbows.y * (1f - off) - gunElbow, m.Who.LeftRest, ref b.LRoll, RollLeft, loose);
         Seal(b);
         return true;
+    }
+
+    /// <summary>
+    /// A hand turned on the hilt, so that the blade is tipped toward its knuckles and the wrist bends less when both point ahead: about
+    /// the middle of the fist, where the hilt goes through it. (Both in the sword's frame, in metres of the level.)
+    /// </summary>
+    private static void Tip(Man m, float tilt, ref Vector3 at, ref Quaternion turn)
+    {
+        var end = m.Who.Pommel * m.Root.lossyScale.x;
+        var fist = end + m.Who.Along * Vector3.Dot(at - end, m.Who.Along);
+        var axis = Vector3.Cross(at - fist, -m.Who.Along);
+        if (axis.sqrMagnitude < 1e-8f) return;
+        var q = Quaternion.AngleAxis(tilt, axis.normalized);
+        at = fist + q * (at - fist);
+        turn = q * turn;
+    }
+
+    private const float StepLift = 0.07f; // metres a foot is lifted on its way
+
+    /// <summary>
+    /// One foot <paramref name="w"/> of the way from where the animation has it to its place in the stride (her Swing.Step): flat on
+    /// the ground, the knee over it. The left one steps first. <paramref name="outward"/>: degrees to his right.
+    /// </summary>
+    private static void Step(Body b, Transform thigh, Transform shin, Transform foot, Vector3 was, Quaternion wasTurn, Vector3 wasKnee,
+                             Vector3 place, float low, Quaternion face, Quaternion flat, float outward, float w)
+    {
+        place.y = low;
+        var goal = Vector3.Lerp(was, place, w);
+        goal.y += StepLift * Mathf.Sin(Mathf.PI * w);
+        // Farther out than his leg is long: as far as it goes at that height, not up in the air.
+        var hip = thigh.position;
+        float leg = ((shin.position - hip).magnitude + (foot.position - shin.position).magnitude) * 0.998f, drop = hip.y - goal.y;
+        var way = new Vector3(goal.x - hip.x, 0f, goal.z - hip.z);
+        float most = leg * leg - drop * drop;
+        if (most > 0f && way.sqrMagnitude > most) goal = hip + way.normalized * MathF.Sqrt(most) - Vector3.up * drop;
+        var knee = Vector3.Slerp(wasKnee, face * Quaternion.AngleAxis(outward * 0.7f, Vector3.up) * Vector3.forward, w);
+        float none = 0f;
+        Limb(b, thigh, shin, foot, goal, Quaternion.Slerp(wasTurn, face * Quaternion.AngleAxis(outward, Vector3.up) * flat, w), knee, 0f, null, ref none, 0f);
     }
 
     private const float HeadFree = 50f, HeadMost = 70f; // degrees his head turns on his chest: as he likes, and at most
@@ -549,9 +630,10 @@ internal static partial class NpcMelee
     /// <summary>The way he faces, which his poses are seen along (null: he isn't there).</summary>
     public static Quaternion? EditFace => EditShows ? Face(EditMan) : null;
 
-    /// <summary>His turned chest in pose k, which its hand place is counted in.</summary>
+    /// <summary>His turned chest in pose k, which its hand place is counted in (the way he faces, with his shotgun).</summary>
     public static Quaternion? EditChest(int move, int k) =>
-        EditFace is { } face ? face * Quaternion.AngleAxis(NpcMoves.Get(move, k, KatanaMoves.Kind.Body, false).x, Vector3.up) : null;
+        EditFace is not { } face ? null
+        : NpcMoves.Shoots(move) ? face : face * Quaternion.AngleAxis(NpcMoves.Get(move, k, KatanaMoves.Kind.Body, false).x, Vector3.up);
 
     /// <summary>The middle of his chest, for the free view to go round.</summary>
     public static Vector3? EditMiddle => EditShows && EditMan.Bones is { } b && Util.Alive(b.RUpper)
@@ -561,6 +643,18 @@ internal static partial class NpcMelee
     {
         int move = NpcMoves.Of(EditMove, out _);
         var keys = m.Who.Moves[move];
+        if (move is NpcMoves.Shotgun or NpcMoves.Reload)
+        {
+            if (EditPlay >= 0f) EditPlay += Time.unscaledDeltaTime;
+            bool Show(float t) => move == NpcMoves.Reload ? EditLoad(m, EditKey, t) : EditShot(m, EditKey, t);
+            if (!Show(EditPlay >= 0f ? EditPlay * PlaySpeed : -1f))
+            {
+                EditPlay = -1f;
+                Show(-1f);
+            }
+            return ShapeOf(m.Who, m.Who.Moves[NpcMoves.Stance], 0, 0f);
+        }
+        if (m.Shot is not null) Stops(m);
         if (EditPlay >= 0f)
         {
             EditPlay += Time.unscaledDeltaTime;
@@ -576,18 +670,21 @@ internal static partial class NpcMelee
         var keys = m.Who.Moves[move];
         var stance = ShapeOf(m.Who, m.Who.Moves[NpcMoves.Stance], 0, 0f);
         shape = stance;
-        bool slash = move <= NpcMoves.Slash2, slam = move == NpcMoves.Slam;
-        float speed = slash ? Math.Clamp(m.Who.Speed[move], 0.25f, 3f) : 1f;
-        float wind = slash ? WindFirst / speed : RaiseTime * 2f, cut = slash ? CutTime / speed : slam ? SlamTime : 0.5f, stay = slash ? 0.05f : slam ? SlamHold : 0f;
+        bool slash = move <= NpcMoves.Slash2, slam = move == NpcMoves.Slam, stab = move == NpcMoves.Stab;
+        float speed = slash || stab ? Math.Clamp(m.Who.Speed[move], 0.25f, 3f) : 1f;
+        float wind = slash ? WindFirst / speed : stab ? StabCharge / speed : RaiseTime * 2f, cut = slash ? CutTime / speed : stab ? StabThrust / speed : slam ? SlamTime : 0.5f,
+              stay = slash ? 0.05f : slam ? SlamHold : stab ? StabHold : 0f;
         t -= 0.1f;
         if (t < 0f) return true;
         var first = ShapeOf(m.Who, keys, 0, 0f);
-        if (t < wind) shape = Blend(stance, first, Ease(t / wind));
+        if (stab && t < wind) shape = DrawnBack(m, stance, t, 0f);
+        else if (t < wind) shape = Blend(stance, first, Ease(t / wind));
         else if ((t -= wind) < cut)
         {
             m.From = first;
             m.Aim = 0f;
-            shape = slash || slam ? Strike(m, keys, t / cut) : first;
+            if (stab) m.From = DrawnBack(m, stance, wind, 0f);
+            shape = slash || slam ? Strike(m, keys, t / cut) : stab ? Lunge(m, t / cut) : first;
         }
         else if ((t -= cut) < stay + BackTime) shape = Blend(ShapeOf(m.Who, keys, keys.Length - 1, 0f), stance, Ease((t - stay) / BackTime));
         else return false;

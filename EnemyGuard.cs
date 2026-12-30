@@ -16,9 +16,12 @@ internal enum Guarded { No, Normal, Perfect }
 /// stroke of his own, runs, shoots the shotgun on his sword, or flinches from a hit: those are her openings.
 ///
 /// The Katana's dash cut is different (the user's rule, 2026-12-27): he never falls for it when she begins it in front of him,
-/// whatever he is doing then, and always when she begins it behind him (DashStarts). The Sabre's stab is the same, and the turns of
+/// and always when she begins it behind him (DashStarts). The Sabre's stab is the same, and the turns of
 /// the spin he parries whenever he can block at all (his wishes, 2026-12-28). How likely he blocks a cut, and what else he makes of
 /// what she does: Duel.
+///
+/// But only when he can get his guard up (the user, 2026-12-30). While he's busy with something else (NpcMelee.Exposed) he blocks nothing
+/// at all: what she begins then gets through, the dash cut and the stab before his eyes too, and the first turn of a spin.
 ///
 /// This is only what he decides; how he holds the sword then is one of his moves (NpcMoves.Guard, NpcMelee).
 /// </summary>
@@ -32,9 +35,11 @@ internal static class EnemyGuard
     private const float DashSight = 90f; // degrees off his front: that far she's before his eyes, farther she's behind him
     private const float DashWide = 2.2f, DashWider = 0.25f; // her dash goes past him so near (metres, and more with each metre to him: he moves meanwhile)
 
+    private const float FirstTurn = Special.SpinWind + Special.SpinTime; // seconds: so long a spin begun while he was open gets through
+
     private const float CutFar = 3.4f;  // metres: a cut begun farther away won't reach him, so his guard stays down (if it does, it comes up then: Lands)
 
-    private static bool _dash;          // this attack is the dash cut, or the Sabre's stab
+    private static bool _dash, _stab;   // this attack is the dash cut, or the Sabre's stab
     private static bool _thrown;        // ... or the hook on its cord
     private static float _startedAt = -10f;
     private static Vector3 _dashWay;    // where it goes, along the ground
@@ -51,12 +56,14 @@ internal static class EnemyGuard
 
     /// <summary>
     /// She starts the Katana's dash cut (or lets go of the Sabre's stab) toward <paramref name="way"/>. Before his eyes as she starts it: he blocks it, perfectly and
-    /// without fail; he breaks off whatever he's doing for that, if she comes his way. Behind him: he can't, even if he
-    /// has turned round by the time she's there.
+    /// without fail, if she comes his way; a slash that he has only begun to raise his sword for he breaks off. Behind him, or while he's
+    /// busy (NpcMelee.Exposed): he can't, even if he has turned round or has his guard back by the time she's there.
     /// </summary>
-    public static void DashStarts(Vector3 way, float seconds)
+    /// <param name="stab">it's the Sabre's stab</param>
+    public static void DashStarts(Vector3 way, float seconds, bool stab = false)
     {
         _dash = true;
+        _stab = stab;
         _thrown = false;
         _dashWay = way;
         _dashFor = seconds;
@@ -101,7 +108,8 @@ internal static class EnemyGuard
         if (man is null) return Guarded.No;
         if (man.Attack != _attack) Decide(man);
         man.Touched = true;
-        man.CutHard = _dash || _thrown || again || Combo.JumpAttackHit || Combo.KnifeHeavyHit; // (Stagger)
+        man.CutStuns = again || man.DazedBy == _attack ? 0f
+            : _dash ? _stab ? Stagger.StabStunFor : Stagger.DashStunFor : _thrown || Combo.KnifeHeavyHit ? Stagger.StunFor : Combo.JumpAttackHit ? Stagger.JumpStunFor : 0f;
         var verdict = Lands(man);
         if (again && verdict != Guarded.Perfect) Decide(man, true); // (a perfect one ends the spin: Stunned)
         return verdict;
@@ -140,6 +148,8 @@ internal static class EnemyGuard
         {
             man.Judges = !_thrown;
             man.Touched = false;
+            man.OpenTo = NpcMelee.Exposed(man) ? _attack : -1;
+            man.DazedBy = Time.time < man.StunTill ? _attack : -1;
             man.OverAt = -1f;
         }
         if (_dash)
@@ -170,6 +180,7 @@ internal static class EnemyGuard
     public static void Spins(NpcMelee.Man man)
     {
         if (Special.Now != Special.Kind.Spin || NpcMelee.ToHer(man) > CutFar || !Ready(man)) return;
+        if (man.OpenTo == _attack && Time.time - _startedAt < FirstTurn) return;
         if (man.Attack != _attack || man.Verdict == Guarded.No) Decide(man, man.Attack == _attack);
         if (man.Verdict == Guarded.No) return;
         man.Until = Math.Max(man.Until, Time.time + 0.1f);
@@ -179,7 +190,7 @@ internal static class EnemyGuard
     private static void DecideDash(NpcMelee.Man man)
     {
         bool holds = NpcMelee.Holds(man), sees = Before(man, Refs.Movement.transform.position, DashSight), comes = ComesHisWay(man);
-        man.Verdict = holds && sees ? Guarded.Perfect : Guarded.No;
+        man.Verdict = holds && sees && man.OpenTo != _attack ? Guarded.Perfect : Guarded.No;
         if (_asked++ < 30)
             Plugin.L.LogInfo($"{man.Ec.gameObject.name}: her {(Special.Now == Special.Kind.Dash ? "dash cut" : "stab")} comes from {(sees ? "in front of" : "behind")} him, {NpcMelee.Distance(man):F0} m away: " +
                              $"{(man.Verdict == Guarded.No ? holds ? "he can't block it" : "he has no sword to block it with" : comes ? "guard up" : "it goes past him")} ({man.Ec.status}, {NpcMelee.Doing(man)}).");
@@ -190,7 +201,6 @@ internal static class EnemyGuard
             return;
         }
         if (!comes) return; // (if it does meet him, the guard is up then: Lands)
-        Stagger.Ends(man);
         man.Until = Time.time + _dashFor + 0.1f;
         NpcMelee.StayDown(man, _dashFor + 0.1f);
         man.ForShots = false;
@@ -327,6 +337,16 @@ internal static class EnemyGuard
     /// <summary>She has shot at him, and now she has to reload (or has put that gun away).</summary>
     public static bool SheLoads(NpcMelee.Man man) => Time.time < man.ShotAt + 6f && NpcMelee.FightsHer(man) && !CanShoot(man.ShotWith);
 
+    /// <summary>There's a gun in her hands that she could shoot with now.</summary>
+    public static bool Armed()
+    {
+        var her = Refs.Shooter;
+        return Util.Alive(her) && (Loaded(her.AttachedGun) || Dual.Left == 1);
+    }
+
+    /// <summary>(To the game a melee weapon is a gun as well.)</summary>
+    private static bool Loaded(Shoot gun) => CanShoot(gun) && !Util.Alive(gun.GetComponent<meleeWeapon>());
+
     private static bool CanShoot(Shoot gun)
     {
         var her = Refs.Shooter;
@@ -435,7 +455,7 @@ internal static class EnemyGuard
         if (blow.Verdict == Guarded.No || !NpcMelee.Holds(man) || !Facing(man, from) || NpcMelee.Shaken(man))
         {
             man.CutFrame = Time.frameCount;
-            man.CutHard = false;
+            man.CutStuns = 0f;
             return blow.Verdict = Guarded.No;
         }
         first = blow.Met = true;

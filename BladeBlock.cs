@@ -60,7 +60,7 @@ internal static class BladeBlock
             _lastMet = Time.time;
             return false;
         }
-        if (!Block.MeetBlade(owner.position, out bool perfect)) return true;
+        if (!Block.MeetBlade(owner.position, out bool perfect, dealt != true || !NpcMelee.Unparriable)) return true;
         blade.Met = swing;
         _lastMet = Time.time;
         if (perfect && dealt == true) NpcMelee.Parried();

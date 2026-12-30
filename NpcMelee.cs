@@ -7,12 +7,13 @@ namespace MeleeOverhaul;
 /// <summary>
 /// People who fight with a sword move like she does (1.5.8, the user's wish, 2026-12-26): the first is Iskander with his Sword
 /// of Stalingrad. In a fight he stands ready, winds up and strikes her own two slashes in turn, one to three in a row, and
-/// puts his guard up against her blows (EnemyGuard decides that); from far away he leaps at her (NpcLeap) and throws grenades (NpcThrow). The poses are NpcMoves', the Melee Editor changes them.
+/// puts his guard up against her blows (EnemyGuard decides that); from a few metres away he stabs (NpcStab) or shoots his shotgun
+/// (NpcShotgun), from far away he leaps at her (NpcLeap) and throws grenades (NpcThrow). The poses are NpcMoves', the Melee Editor changes them.
 ///
 /// To the game the sword is a gun whose "reload" animation is the swing (see BladeBlock). That animation is held back while
 /// the sword is moved from here: the animator's Reload is kept off, so it stays in its resting state with the blade's trigger
 /// box switched off. The blade is followed from here instead: one slash is one blow, dealt to her torso the way a bullet's
-/// is. Anybody else he fights gets it the same way (HurtOther). The game's sounds for that swing are taken off the sword meanwhile (Hush). Two things stay the game's: how he runs up from afar, and the shotgun on his sword.
+/// is. Anybody else he fights gets it the same way (HurtOther). The game's sounds for that swing are taken off the sword meanwhile (Hush). How he runs up from afar stays the game's.
 ///
 /// The game keeps living people's skeletons simplified (Unity's "optimized" hierarchy): their bones in the scene are only
 /// stand-ins that follow the animation, and moving those moves nothing of the body one sees. So a swordsman gets his whole
@@ -29,13 +30,14 @@ internal static partial class NpcMelee
     private const float StartAngle = 60f;
     // Seconds, her own with this sword: the wind-up (the first one and between two slashes), the cut, back into the stance.
     private const float WindFirst = 0.42f, WindNext = 0.28f, CutTime = 0.3125f, BackTime = 0.4f;
+    private const float MissHold = 0.4f; // the end of a slash that has missed her, held: he's open then (Exposed)
     private const float RaiseTime = 0.1f, LowerTime = 0.3f;   // the guard
     private const float TakeTime = 0.2f, LetTime = 0.25f;     // from the game's animation into these poses, and back
     private const float BackAfter = 0.15f; // his guard after a perfect block, then he strikes back
     private const float NextSwing = 0.6f; // back to the game's own swings: with less of its "reload" left it waits for the next
     private const float CutIn = 0.2f, CutMid = 0.6f; // (as Combo's strike)
 
-    private static readonly int Rest = Animator.StringToHash("grenade idle"), Shotgun = Animator.StringToHash("shotgunshoot"); // (the names in the sword's animator)
+    private static readonly int Rest = Animator.StringToHash("grenade idle"), GameShot = Animator.StringToHash("shotgunshoot"); // (the names in the sword's animator)
 
     internal enum Act { Stance, Wind, Cut, Guard, Gather, Air } // (the last two: the leap, NpcLeap)
 
@@ -55,7 +57,7 @@ internal static partial class NpcMelee
         public bool On;            // the sword is moved from here
         public float W;            // how far his body is in these poses (0 the game's animation .. 1)
         public Act Act;
-        public int Move;           // the slash (NpcMoves.Slash1, Slash2), or the slam
+        public int Move;           // the slash (NpcMoves.Slash1, Slash2), the slam or the stab
         public float T = 1f;       // how far this part of it is (0..1)
         public Shape From, Now;    // where it began, and as it is
         public int Row, Left;      // slashes in this row of them, and how many are left
@@ -71,6 +73,8 @@ internal static partial class NpcMelee
 
         // the guard (EnemyGuard)
         public int Attack = -1;    // the attack of hers the verdict is for
+        public int OpenTo = -1;    // the one she began while he was busy (Exposed): it gets through
+        public int DazedBy = -1;   // the one she began while he was stunned: it doesn't stun him again
         public Guarded Verdict;
         public bool Met;           // the blow has landed on the guard (it's felt once)
         public float Until = -10f; // the guard stays up until then
@@ -93,7 +97,7 @@ internal static partial class NpcMelee
         public int Cuts;           // attacks of hers in a row
         public float CutsAt = -10f;
         public int CutFrame = -1;  // a blow of hers has got through to him in this frame (Stagger)
-        public bool CutHard;       // ... one of her special attacks
+        public float CutStuns;     // ... and for so long it stuns him: her special attacks (Stagger)
         public float CriesTill = -10f; // he has cried out, and doesn't again before then
         public float StunTill = -10f;  // a special attack has stunned him until then
         public float Late;         // seconds that this slash still stands still before it cuts
@@ -106,11 +110,22 @@ internal static partial class NpcMelee
         public int LookFrame = -1;
         public float NoRoomTill = -10f; // there was no room for one a moment ago
 
+        // the stab (NpcStab)
+        public float NextStab = -10f;       // not before
+        public Vector3 StabAt, StabPace;    // where the one he fights was last frame, and how that one runs (m/s)
+        public Vector3 StabWay;             // the way he lunges (length 1)
+        public float StabFar;               // metres he goes with it, at most
+
         // a throw (NpcThrow)
         public float ThrowAt = -10f, ThrowGo; // when it began, and how long until he lets go of it
         public Vector3 ThrowTo;
         public FreeArm Arm, ArmFrom;          // his left arm, and where it was when the throw began
         public float NoLeapTill = -10f;       // not into what he has thrown
+
+        // his shotgun (NpcShotgun)
+        public Shotgun Shot;
+        public float CureSeen = -100f;        // when he last saw her heal, and used it (NpcAim)
+        public bool NoShot;                   // it has been looked for (there's none if Shot is null)
 
         // the sword's own animation
         public Vector3 AnimPos, ShownPos;
@@ -152,7 +167,11 @@ internal static partial class NpcMelee
         if (who is null) return null;
         var anim = sword.GetComponent<Animator>();
         if (!Util.Alive(anim)) return null;
-        if (man is not null) EndLeap(man); // (another sword in his hands)
+        if (man is not null) // (another sword in his hands)
+        {
+            EndLeap(man);
+            PutBack(man);
+        }
         if (Men.Count >= 50)
         {
             Reset();
@@ -163,6 +182,19 @@ internal static partial class NpcMelee
             Who = who, Ec = ec, Hp = hs, Ik = ec.Ik, Sword = sword, Root = sword.transform, Slot = sword.transform.parent, Anim = anim,
             Area = sword.GetComponentInChildren<damagearea>(true),
         };
+    }
+
+    /// <summary>
+    /// He gets the health of a fighter like him, once: with it he has no less than that any more. A wound he already has stays as
+    /// big a part of it. (The game doesn't save an enemy's health, so nothing of this gets into a savegame.)
+    /// </summary>
+    private static void Toughen(HealthScript hs, NpcMoves.Fighter who)
+    {
+        int most = hs.maxHP, now = hs.HP;
+        if (most <= 0 || most >= who.Health || now <= 0) return;
+        hs.maxHP = who.Health;
+        hs.HP = Math.Max(1, (int)Math.Round(now * (double)who.Health / most));
+        if (_logs++ < 30) Plugin.L.LogInfo($"{hs.gameObject.name}: health {now} of {most} -> {hs.HP} of {hs.maxHP}.");
     }
 
     /// <summary>The swordsman he's known as, if he is one.</summary>
@@ -194,7 +226,7 @@ internal static partial class NpcMelee
             if (!Util.Alive(col)) continue;
             var hs = col.GetComponentInParent<HealthScript>();
             if (!Util.Alive(hs) || hs.isPlayer || hs.dead) continue;
-            Find(hs);
+            if (Find(hs) is { } m && Plugin.Enabled.Value) Toughen(hs, m.Who);
             NpcTrails.See(hs);
         }
     }
@@ -214,15 +246,28 @@ internal static partial class NpcMelee
 
     /// <summary>He could put his guard up now: not running or shooting, nor so far into a slash that he can't take it back.</summary>
     public static bool Free(Man m) =>
-        m.Whole && m.Leap is null && !Throwing(m) && (m.On ? m.Act != Act.Cut && m.T >= 0f && (m.Act != Act.Wind || m.T < 0.5f) : m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Rest);
+        m.Whole && m.Leap is null && !Throwing(m) && !HasGun(m) && (m.On ? m.Act != Act.Cut && m.T >= 0f && (m.Act != Act.Wind || m.T < 0.5f) : m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Rest);
+
+    /// <summary>
+    /// He's busy with something else, so he can't get his guard up: too far into a slash or a stab, after one, in his leap, with a grenade
+    /// or his shotgun in his hand, stunned, or he hasn't noticed her. Then her special attacks get through as well (the user's
+    /// rule, 2026-12-30: they work on him whenever he isn't blocking). Before, a stab right after a slash of his that had missed her
+    /// was blocked by a guard that couldn't have been there. At a run he can.
+    /// </summary>
+    public static bool Exposed(Man m)
+    {
+        if (m.Leap is not null || Throwing(m) || HasGun(m) || Shaken(m) || Time.time < m.StunTill || !InFight(m)) return true;
+        if (m.On) return m.Act == Act.Cut || m.T < 0f || (m.Act == Act.Wind && (m.T >= 0.5f || m.Quick));
+        return m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot;
+    }
 
     /// <summary>... and against bullets: at a run too. <paramref name="breaksOff"/>: he takes back a slash that has just begun for them.</summary>
     public static bool FreeForShots(Man m, bool breaksOff = false)
     {
-        if (!m.Whole || m.Leap is not null || Throwing(m)) return false;
+        if (!m.Whole || m.Leap is not null || Throwing(m) || HasGun(m) || Recovers(m)) return false;
         if (m.On) return m.Act is Act.Stance or Act.Guard || (breaksOff && m.Act == Act.Wind && m.T < 0.5f);
         int now = m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash;
-        return now == Rest || (now != Shotgun && m.Anim.GetBool("RUN"));
+        return now == Rest || (now != GameShot && m.Anim.GetBool("RUN"));
     }
 
     public static IEnumerable<Man> Everyone => Men.Values;
@@ -235,15 +280,16 @@ internal static partial class NpcMelee
     public static int State(IntPtr enemy)
     {
         if (!Plugin.Enabled.Value || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return 0;
-        if (Leaping(m)) return 5;
-        return m.Act is Act.Wind or Act.Cut ? 3 : m.Act == Act.Guard ? 4 : (m.Wait > 0f && !Duel.HasChance(m)) || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) ? 2 : 1;
+        if (Leaping(m) || Stabbing(m) || (Recovers(m) && m.Move == NpcMoves.Stab)) return 5;
+        if (Shooting(m)) return 6;
+        return m.Act is Act.Wind or Act.Cut || Recovers(m) ? 3 : m.Act == Act.Guard ? 4 : (m.Wait > 0f && !Duel.HasChance(m)) || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) ? 2 : 1;
     }
 
     /// <summary>For other mods (Api.EnemySees, which says what the numbers mean).</summary>
     public static int Sees(IntPtr enemy)
     {
         if (!Plugin.Enabled.Value || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return 0;
-        return Duel.HasChance(m) ? 2 : Duel.AtHerGuard(m) ? 1 : 0;
+        return Duel.HasChance(m) ? 2 : Heals(m) ? 3 : Duel.AtHerGuard(m) ? 1 : 0;
     }
 
     /// <summary>Metres over the ground from him to her, whomever he fights.</summary>
@@ -258,10 +304,13 @@ internal static partial class NpcMelee
     public static string Doing(Man m)
     {
         if (Leaping(m)) return m.Act == Act.Cut ? $"the slam at {m.T:F2}" : $"leaping ({m.Act} at {m.T:F2})";
+        if (Stabbing(m)) return $"the stab, {(m.Act == Act.Wind ? "drawing back" : "lunging")} at {m.T:F2}";
+        if (Recovers(m)) return $"open after his {(m.Move == NpcMoves.Stab ? "stab" : "slash has missed")}, {-m.T * BackTime:F2} s more";
         if (Throwing(m)) return $"throwing, {Time.time - m.ThrowAt:F2} s of {m.ThrowGo:F2}";
+        if (Shooting(m)) return $"with his shotgun, {(m.Shot.Going ? m.Shot.Lurks ? "waiting for her with it" : m.Shot.Load >= 0f ? "reloading it" : m.Shot.Out < 1f ? "drawing it" : "aiming" : "putting it away")}";
         if (m.On) return m.Act is Act.Wind or Act.Cut ? $"{m.Act} of slash {m.Move + 1} at {m.T:F2}" : $"{m.Act} at {m.T:F2}";
         int now = m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash;
-        return now == Rest ? "at rest" : now == Shotgun ? "shooting" : "in the game's own animation";
+        return now == Rest ? "at rest" : now == GameShot ? "shooting" : "in the game's own animation";
     }
 
     // ------------------------------------------------------------------ every frame
@@ -270,6 +319,7 @@ internal static partial class NpcMelee
     public static void Tick()
     {
         if (!Refs.InLevel || Time.timeScale <= 0f) return;
+        _tick++;
         if (Time.unscaledTime >= _nextScan)
         {
             try { Scan(); }
@@ -280,10 +330,19 @@ internal static partial class NpcMelee
             if (m.Failed || !Util.Alive(m.Ec) || !Holds(m)) continue;
             if (m.Whole)
             {
+                try { WearShotgun(m); }
+                catch (Exception e)
+                {
+                    m.Shot = null;
+                    Util.Warn("npc-shotgun", e);
+                }
                 try
                 {
                     if (Throwing(m) || EnemyGuard.HoldsBack(m)) m.Anim.SetBool("SHOTGUN", false); // (his script asks for it all the time)
+                    SeesHerHeal(m);
                     LeapTick(m, Time.deltaTime);
+                    StabTick(m, Time.deltaTime);
+                    ShotTick(m);
                 }
                 catch (Exception e) { Util.Warn("npc-leap", e); }
                 continue;
@@ -321,6 +380,8 @@ internal static partial class NpcMelee
         if (!Holds(m))
         {
             if (m.On) Drop(m);
+            if (Util.Alive(m.Hp) && !m.Hp.dead && (m.Hp.unconcious || m.Hp.fallen)) Stops(m); // (knocked out he keeps it at his hip)
+            else PutBack(m);
             return;
         }
         if (!m.Whole) return;
@@ -335,8 +396,9 @@ internal static partial class NpcMelee
         }
         bool guards = Plugin.Enabled.Value && Time.time < m.Until && m.Leap is null;
         bool throws = !edit && Throwing(m);
-        bool wants = edit || guards || throws || m.Leap is not null || Fights(m);
+        bool wants = edit || guards || throws || m.Leap is not null || Stabbing(m) || Shooting(m) || Fights(m);
         MoveArm(m, dt);
+        if (!edit) MoveShot(m, dt);
         if (!wants && m.W <= 0f)
         {
             if (m.On) Release(m);
@@ -348,7 +410,10 @@ internal static partial class NpcMelee
         m.W = edit ? 1f : Mathf.MoveTowards(m.W, wants ? 1f : 0f, dt / (guards ? RaiseTime : wants ? TakeTime : LetTime));
         m.Now = edit ? Edited(m) : Go(m, dt);
         if (!edit && wants) FaceHer(m, throws);
+        ChangeOver(m);
         if (!Pose(m, m.Now, Mathf.SmoothStep(0f, 1f, m.W))) return;
+        if (!edit && m.Shot is { Due: true } shot) Fire(m, shot);
+        if (m.Shot is { Worn: true, Load: >= 0f } loads) PoseBreech(m, loads);
         if (edit)
         {
             m.HasBlade = false;
@@ -371,7 +436,7 @@ internal static partial class NpcMelee
         else if (Time.time - m.FightAt > 0.5f) return false;
         float far = Distance(m);
         if (far > RunFrom + (m.On ? 1f : 0f) && m.Anim.GetBool("RUN")) return false;
-        if (far > ShootFrom && (m.Anim.GetBool("SHOTGUN") || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Shotgun)) return false;
+        if (far > ShootFrom && (m.Anim.GetBool("SHOTGUN") || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot)) return false;
         return true;
     }
 
@@ -415,6 +480,16 @@ internal static partial class NpcMelee
             if (way.sqrMagnitude > 1f) m.Ec.YRotation = Quaternion.LookRotation(way).eulerAngles.y;
             return;
         }
+        if (Stabbing(m) || Recovers(m))
+        {
+            FaceStab(m);
+            return;
+        }
+        if (HasGun(m))
+        {
+            FaceShot(m);
+            return;
+        }
         if (!Util.Alive(target) || Shaken(m) || (m.Act == Act.Cut && (m.T >= 0.3f || m.Move == NpcMoves.Slam)) || Ahead(m, FaceFrom)) return;
         var to = target.position - m.Ec.transform.position;
         to.y = 0f;
@@ -452,6 +527,8 @@ internal static partial class NpcMelee
                 m.Left = 0;
                 break;
             }
+            case Act.Wind when m.Move == NpcMoves.Stab: return DrawBack(m, dt);
+            case Act.Cut when m.Move == NpcMoves.Stab: return Thrust(m, dt);
             case Act.Wind:
             {
                 float time = (m.Left == m.Row && !m.Quick ? WindFirst : WindNext) / Speed(m);
@@ -493,15 +570,20 @@ internal static partial class NpcMelee
                 {
                     Enter(m, Act.Stance);
                     m.Wait = UnityEngine.Random.Range(0.5f, 1.05f);
+                    if ((!m.Struck || m.Dodged) && FightsHer(m))
+                    {
+                        m.T = -MissHold / BackTime;
+                        m.StabWay = Vector3.ProjectOnPlane(m.Ec.transform.forward, Vector3.up);
+                    }
                 }
                 return m.Now;
         }
         // The stance: on his way back into it, or standing ready.
         var stance = ShapeOf(m.Who, moves[NpcMoves.Stance], 0, 0f);
-        m.T = Math.Min(1f, m.T + dt / Math.Max(BackTime, Over(m, stance) / 550f));
+        m.T = Math.Min(1f, m.T + dt / (m.T < 0f ? BackTime : Math.Max(BackTime, Over(m, stance) / 550f)));
         m.Wait = Duel.HasChance(m) ? 0f : m.Wait - dt;
         var now = Blend(m.From, stance, Ease(m.T));
-        if (m.Wait > 0f || m.W < 1f || Throwing(m) || m.Arm.Off > 0f || Distance(m) > (Duel.HasChance(m) ? Duel.ChanceReach : StartReach) || !Ahead(m, StartAngle)
+        if (Recovers(m) || m.Wait > 0f || m.W < 1f || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Distance(m) > (Duel.HasChance(m) ? Duel.ChanceReach : StartReach) || !Ahead(m, StartAngle)
             || Time.time < m.StunTill || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) || Duel.InHerRow(m)) return now;
         EnemyGuard.Strikes(m);
         m.Now = now;
@@ -537,7 +619,8 @@ internal static partial class NpcMelee
     /// <summary>How far the sword is turned over on the way (degrees): that takes its time.</summary>
     private static float Over(Man m, in Shape to) => Math.Abs(to.Roll - m.From.Roll);
 
-    private static float Speed(Man m) => Math.Clamp(m.Who.Speed[m.Move], 0.25f, 3f);
+    private static float Speed(Man m) => Speed(m, m.Move);
+    private static float Speed(Man m, int move) => Math.Clamp(m.Who.Speed[move], 0.25f, 3f);
 
     private static void Enter(Man m, Act act)
     {
@@ -560,7 +643,9 @@ internal static partial class NpcMelee
         var to = at - from;
         float down = -to.y;
         to.y = 0f;
-        m.Aim = Mathf.Clamp(Mathf.Atan2(down, Math.Max(0.8f, to.magnitude)) * Mathf.Rad2Deg, -25f, 45f);
+        float far = to.magnitude;
+        if (m.Move == NpcMoves.Stab) far = Math.Min(far, StabStop); // (as it will be when it gets there)
+        m.Aim = Mathf.Clamp(Mathf.Atan2(down, Math.Max(0.8f, far)) * Mathf.Rad2Deg, -25f, 45f);
     }
 
     private static Shape Strike(Man m, NpcMoves.Pose[] keys, float t)
@@ -672,6 +757,7 @@ internal static partial class NpcMelee
     {
         m.Others.Add(hs.Pointer);
         var guard = EnemyGuard.BlockedBy(hs, m.Ec.Pointer, m.CutAt, m.Ec.transform.position, true, out _);
+        if (guard == Guarded.Perfect && m.Move == NpcMoves.Slam) guard = Guarded.Normal; // (Unparriable)
         if (guard != Guarded.No)
         {
             m.KickAt = Time.time;
@@ -699,7 +785,7 @@ internal static partial class NpcMelee
         }
         if (guard == Guarded.No && Util.Alive(m.Area) && Util.Alive(m.Area.source)) Sound(m, m.Area.source.clip);
         if (_otherHits++ < 30)
-            Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {(m.Move == NpcMoves.Slam ? "the slam" : $"slash {m.Move + 1}")} meets '{hs.gameObject.name}', " +
+            Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {BlowName(m)} meets '{hs.gameObject.name}', " +
                              $"{(guard == Guarded.Perfect ? "blocked" : $"{damage} damage{(guard == Guarded.Normal ? " through a guard" : "")}")}; health {before} -> {hs.HP}.");
     }
 
@@ -730,9 +816,15 @@ internal static partial class NpcMelee
         return (w + u * s - v * t).magnitude;
     }
 
-    private static int Damage(Man m) => m.Move == NpcMoves.Slam ? m.Who.SlamDamage : m.Who.Damage;
+    private static int Damage(Man m) => m.Move == NpcMoves.Slam ? m.Who.SlamDamage : m.Move == NpcMoves.Stab ? m.Who.StabDamage : m.Who.Damage;
+
+    /// <summary>For the log.</summary>
+    private static string BlowName(Man m) => m.Move == NpcMoves.Slam ? "the slam" : m.Move == NpcMoves.Stab ? "the stab" : $"slash {m.Move + 1}";
 
     private static Man _dealing; // whose blow is being dealt right now
+
+    /// <summary>The blow being dealt right now is his leap: a perfect block is only a usual one against it (the user's wish, 2026-12-30).</summary>
+    public static bool Unparriable => _dealing is { Move: NpcMoves.Slam };
 
     /// <summary>
     /// The blow of this slash. Not by the game's touch of a blade (damagearea.OnTriggerStay): that is made for a swing that
@@ -749,7 +841,7 @@ internal static partial class NpcMelee
         {
             m.Dodged = true;
             if (_hits++ < 30)
-                Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {(m.Move == NpcMoves.Slam ? "the slam" : $"slash {m.Move + 1}")} misses her, {Distance(m):F1} m away: she dodges it.");
+                Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {BlowName(m)} misses her, {Distance(m):F1} m away: she dodges it.");
             return;
         }
         Collider box = null;
@@ -768,7 +860,7 @@ internal static partial class NpcMelee
         }
         if (box is null)
         {
-            if (_hits++ < 30) Plugin.L.LogInfo($"{m.Ec.gameObject.name}: slash {m.Move + 1} meets her, but none of her hit boxes was found.");
+            if (_hits++ < 30) Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {BlowName(m)} meets her, but none of her hit boxes was found.");
             return;
         }
         int before = Refs.Health.HP;
@@ -782,7 +874,7 @@ internal static partial class NpcMelee
         finally { _dealing = null; }
         if (through && Util.Alive(m.Area.source)) Sound(m, m.Area.source.clip);
         if (_hits++ < 30)
-            Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {(m.Move == NpcMoves.Slam ? "the slam" : $"slash {m.Move + 1}")} meets her at {m.T * 100f:F0} % of the cut, {Distance(m):F1} m away, aimed {m.Aim:F0} deg down" +
+            Plugin.L.LogInfo($"{m.Ec.gameObject.name}: {BlowName(m)} meets her at {m.T * 100f:F0} % of the cut, {Distance(m):F1} m away, aimed {m.Aim:F0} deg down" +
                              $"{(m.Parried ? ", parried" : through ? $", {Damage(m)} damage" : ", blocked")}; her health {before} -> {Refs.Health.HP}" +
                              $"{(Stunned.Since < 3f ? $", {Stunned.Since:F2} s after her blow bounced off" : "")}.");
     }
@@ -900,6 +992,7 @@ internal static partial class NpcMelee
         m.Act = Act.Stance;
         m.Until = m.ThrowAt = -10f;
         m.Arm = default;
+        Stops(m);
         m.Bones?.Changed.Clear();
         if (Util.Alive(m.Sword))
             foreach (var (set, clip) in m.Hushed) set(clip);
@@ -940,15 +1033,16 @@ internal static partial class NpcMelee
     {
         foreach (var m in Men.Values)
         {
-            if (!m.On) continue;
+            if (!m.On && m.Shot is not { Worn: true }) continue;
             try
             {
-                if (Holds(m))
+                if (m.On && Holds(m))
                 {
                     Restore(m);
                     Release(m);
                 }
-                else Drop(m);
+                else if (m.On) Drop(m);
+                PutBack(m);
             }
             catch (Exception e) { Util.Warn("npc-reset", e); }
         }

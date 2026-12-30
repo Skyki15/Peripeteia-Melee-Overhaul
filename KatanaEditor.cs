@@ -202,6 +202,8 @@ internal static class KatanaEditor
                     sb.AppendLine("# iskander1 = slash right to left, iskander2 = slash left to right: wind = the wind-up, start, middle, end = the cut.");
                     sb.AppendLine("# iskanderguard = his guard, iskanderstance = how he stands ready between his slashes. iskanderjump = the slam of his leap: wind = the sword over his head in the air. All lines are about him, not her.");
                     sb.AppendLine("# elbows = degrees the right / left elbow is swung out and up, the hands stay where they are (the third number isn't used).");
+                    sb.AppendLine("# iskandershotgun = his shotgun: hand = his left hand (hip: from his left thigh bone, the others: from his left shoulder), blade = where the barrels point, body and elbows on top of his stance.");
+                    sb.AppendLine("# iskanderreload = its reload, in the same numbers (coat, shells: blade = where his empty hand points): open = broken open, arm = under his right arm, coat = at the shells, shells = they're in the barrels, shut = shut again.");
                 }
                 else if (Wpn == KatanaMoves.Weapon.Stalingrad)
                 {
@@ -970,7 +972,7 @@ internal static class KatanaEditor
                 case KatanaMoves.Kind.StabFootL: // over the ground: left-right on the screen, up = away from you
                 case KatanaMoves.Kind.StabFootR:
                 {
-                    var frame = Combo.StabGroundFrame();
+                    var frame = Npc ? NpcMelee.EditFace : Combo.StabGroundFrame();
                     if (frame is null) return;
                     Vector3 side = cam.right, away = Math.Abs(cam.forward.y) < 0.95f ? cam.forward : cam.up;
                     side.y = away.y = 0f;
@@ -1706,6 +1708,7 @@ internal static class KatanaEditor
             title = His(title);
             now = His(now);
             help = His(help);
+            if (NpcMoves.Shoots(_atk)) ShotInfo(RowKind(_sel), ref title, ref now, ref help);
         }
         GUI.Label(new Rect(r.x + 6f, r.y + 2f, r.width - 12f, 18f), title, Ui.InfoTitle);
         GUI.Label(new Rect(r.x + 6f, r.y + 20f, r.width - 12f, 16f), now, Ui.Info);
@@ -1715,6 +1718,39 @@ internal static class KatanaEditor
     /// <summary>(1.5.8) The info box's words when they're about him.</summary>
     private static string His(string text) => text.Replace("turns her,", "turns him,").Replace("leans her", "leans him")
         .Replace("Her ", "His ").Replace(" her ", " his ").Replace("she ", "he ");
+
+    /// <summary>(1.5.11) ... and about his shotgun: his left hand and the gun instead of his right one and the sword.</summary>
+    private static void ShotInfo(KatanaMoves.Kind kind, ref string title, ref string now, ref string help)
+    {
+        bool loads = NpcMoves.Reloads(_atk), hip = _key == 0 && !loads, empty = loads && _key is 2 or 3; // (the last: his hand has let go of it)
+        switch (kind)
+        {
+            case KatanaMoves.Kind.Hand:
+                title = hip ? "Hand place (metres from his left thigh bone)" : "Hand place (metres from his left shoulder)";
+                now = "X to his right, Y up, Z forward";
+                help = (hip ? "Where the shotgun hangs, and where his left hand takes hold of it." : empty ? "Where his left hand is with the shells." : "Where his left hand holds the shotgun in this pose.") +
+                       " Left drag moves it on the screen, right drag toward or away from you.";
+                break;
+            case KatanaMoves.Kind.Blade:
+                title = empty ? "Hand points (length 1)" : "Barrels point (length 1)";
+                help = (empty ? "Which way his fist points with the shells. Left drag: it follows the mouse. Right drag tips it" :
+                        loads && _key < 2 ? "Which way the gun points; the open barrels hang down from there. Left drag: it follows the mouse. Right drag tips it" :
+                        "Which way the barrels point. Left drag: they follow the mouse. Right drag tips them") + " toward or away from you." +
+                       (_key >= 2 && !loads ? " In a fight straight ahead (0, 0, 1) is at the one he shoots at." : "");
+                break;
+            case KatanaMoves.Kind.Body:
+                now = "on top of his stance: X turns his chest to the right, Y leans him forward";
+                break;
+            case KatanaMoves.Kind.PoseTwist:
+                title = "Shotgun twist (degrees)";
+                now = "round its length";
+                help = "Drag right or up to turn it clockwise, seen from behind it.";
+                break;
+            case KatanaMoves.Kind.PoseElbows:
+                now = "on top of his stance";
+                break;
+        }
+    }
 
     /// <summary>The info box for the ready hold, the grip and the sheathed idle.</summary>
     private static void AttackInfo(KatanaMoves.Kind kind, out string title, out string now, out string help)

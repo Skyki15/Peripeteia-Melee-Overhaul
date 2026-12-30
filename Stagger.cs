@@ -9,13 +9,16 @@ namespace MeleeOverhaul;
 /// through opened the way for the next two, and even one he had blocked for the one after it: she only had to cut on and on
 /// (a test of 2026-12-28: 16 of 30 cuts met him flinching).
 ///
-/// So ordinary blows of any blade don't shake him at all; he cries out and fights on. Her special attacks do, if they get
-/// through: the dash cut, the stab, the spin cut, the jump attack, the hook on its cord, the knife's stab. Then he's
-/// stunned: his slash breaks off, and he neither strikes nor blocks. From explosions, fire and the like he flinches as in the game.
+/// So ordinary blows of any blade don't shake him at all; he cries out and fights on, and so he does with the turns of the spin.
+/// Her special attacks do shake him, if they get through: the hook on its cord, the knife's stab, and, not as long, the dash cut,
+/// the jump attack and the Sabre's stab (the user, 2026-12-30: no stun from the spin, 1 s from the first two, 0.5 s from the stab). Then he's stunned: his slash breaks
+/// off, and he neither strikes nor blocks; what she begins meanwhile doesn't stun him again, or she could go on like that for ever.
+/// From explosions, fire and the like he flinches as in the game.
 /// </summary>
 internal static class Stagger
 {
     public const float StunFor = 1.5f; // seconds: as long as the game's longest flinch
+    public const float DashStunFor = 1f, StabStunFor = 0.5f, JumpStunFor = 1f; // the dash cut, the Sabre's stab, her jump attack
     private static int _logs;
 
     public enum Blow { Other, None, Light, Special }
@@ -36,7 +39,7 @@ internal static class Stagger
         if (!Plugin.Enabled.Value) return;
         var man = NpcMelee.Known(ec);
         if (man is null) return;
-        was.Blow = Patches.OnGuard ? Blow.None : man.CutFrame == Time.frameCount ? man.CutHard ? Blow.Special : Blow.Light : Patches.InMelee ? Blow.Light : Blow.Other;
+        was.Blow = Patches.OnGuard ? Blow.None : man.CutFrame == Time.frameCount ? man.CutStuns > 0f ? Blow.Special : Blow.Light : Patches.InMelee ? Blow.Light : Blow.Other;
         was.Status = ec.status;
         was.Hurt = ec.HurtTimer;
         was.Reaction = ec.reactionTimer;
@@ -53,9 +56,9 @@ internal static class Stagger
         if (was.Blow == Blow.Special)
         {
             if (Time.time < man.StunTill || ec.status != EnemyController.AIStatus.flinching) return; // (it isn't begun again)
-            ec.HurtTimer = StunFor;
-            NpcMelee.Stun(man, StunFor);
-            if (_logs++ < 20) Plugin.L.LogInfo($"{ec.gameObject.name}: a special attack of hers stuns him for {StunFor:0.0} s.");
+            ec.HurtTimer = man.CutStuns;
+            NpcMelee.Stun(man, man.CutStuns);
+            if (_logs++ < 20) Plugin.L.LogInfo($"{ec.gameObject.name}: a special attack of hers stuns him for {man.CutStuns:0.0} s.");
             return;
         }
         if (was.Hurt > 0f) return; // he was flinching already, from something else: that goes on
@@ -67,13 +70,5 @@ internal static class Stagger
         ec.status = was.Status;
         ec.reactionTimer = was.Reaction;
         ec.playedReaction = was.Reacted;
-    }
-
-    /// <summary>He has got over it early (he always blocks a dash cut or a stab from in front).</summary>
-    public static void Ends(NpcMelee.Man man)
-    {
-        if (Time.time >= man.StunTill) return;
-        man.StunTill = -10f;
-        man.Ec.HurtTimer = 0f;
     }
 }

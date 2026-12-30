@@ -7,7 +7,7 @@ namespace MeleeOverhaul;
 
 /// <summary>
 /// (1.5.0, the user's wish 2026-12-09) Vendor Jan sells the Hook, the Katana and the Sword of Stalingrad. (Until then
-/// the Hook was put into Marie's basement stash, HookStash, removed: "it didn't work anyway".)
+/// the Hook was put into Marie's basement stash, HookStash, removed: it didn't work.)
 ///
 /// How the game stocks a shop (disassembly): shop.onStart, once (shopstarted), hands its wares list to the container
 /// it is (container.objects = wares, isShop = true) and runs container.onStart, which copies each prefab in, adds it

@@ -20,7 +20,7 @@ namespace MeleeOverhaul;
 ///    never counts as a fall (no fall damage);
 ///  - once she has landed (Carry) the game's vertical speed is its own again, and after our level Move it's shown its
 ///    own move's vertical speed (as DodgeMod's KeepFall): without that, a jump out of the carry glided, its fall zeroed
-///    every frame (the user's video, 2026-11-30: "floating way too much when I jump afterwards").
+///    every frame (2026-11-30: she floated far too long when she jumped afterwards).
 /// The parts:
 ///  - Reel: pulled toward a point a little above where the hook holds the body, with a little lift, her own walking
 ///    paused (a movement blocker).

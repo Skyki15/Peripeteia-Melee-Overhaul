@@ -690,8 +690,9 @@ internal static class Block
     /// (1.5.8, the user's wish, 2026-12-26) A blade swung by someone at <paramref name="from"/> meets her guard: true if it's
     /// up and he is in front of her. Pressed just before, it's a <paramref name="perfect"/> block, with the parry's swing (the
     /// Sword of Stalingrad has none: only the brighter clang). Asked once for each blow. It costs no energy, as ever.
+    /// <paramref name="parries"/> false: a blow that can't be parried, the perfect block is a usual one.
     /// </summary>
-    public static bool MeetBlade(Vector3 from, out bool perfect)
+    public static bool MeetBlade(Vector3 from, out bool perfect, bool parries = true)
     {
         perfect = false;
         if (!Blocking || !Plugin.BlockMelee.Value) return false;
@@ -703,7 +704,7 @@ internal static class Block
         toHim.Normalize();
         if (Vector3.Angle(toHim, view.forward) > Plugin.BlockAngle.Value) return false;
 
-        perfect = InParryWindow(_now);
+        perfect = parries && InParryWindow(_now);
         bool swing = perfect && !TwoHandedDrawn;
         var point = view.position + toHim * 0.55f - view.up * 0.05f;
         if (BladeContact(toHim, out var onBlade)) point = onBlade;

@@ -14,6 +14,21 @@ internal static class DodgeLink
     private static Action _evaded;
     private static bool _looked;
 
+    /// <summary>She's in a dodge just now, and nothing hits her.</summary>
+    public static bool Dodging
+    {
+        get
+        {
+            if (!_looked) Look();
+            try { return _safe is not null && _safe(); }
+            catch (Exception e)
+            {
+                Util.Warn("dodge-link", e);
+                return false;
+            }
+        }
+    }
+
     /// <summary>A blow reaches her now: does it miss because she's dodging? (Dodge counts it with the hits she has dodged.)</summary>
     public static bool Misses()
     {

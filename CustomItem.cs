@@ -113,7 +113,7 @@ internal sealed class CustomItem
     }
 
     /// <summary>The game's item prefabs in memory (assets: not in a scene, not inside another object).</summary>
-    private static List<GameObject> LoadedPrefabs()
+    internal static List<GameObject> LoadedPrefabs()
     {
         var list = new List<GameObject>();
         foreach (var obj in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ItemInfo>()))
