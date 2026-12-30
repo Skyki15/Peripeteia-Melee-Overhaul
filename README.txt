@@ -1,4 +1,4 @@
-Melee Overhaul 1.5.11 (Peripeteia)
+Melee Overhaul 1.5.12 (Peripeteia)
 ==================================
 
 Melee Overhaul reworks how the sabre, the Sword of Stalingrad and the SKS
@@ -125,8 +125,8 @@ Sabre
 - When she swings at him and misses he strikes at once.
 - When he takes all of it (a perfect block), her sword bounces off. For
   a second she can't attack, block or shoot the pistol in her left hand,
-  and he strikes back before that is over. She can still walk and dodge:
-  get out of the way of his sword.
+  and he strikes back at once with a fast slash that hits after about 0.6
+  seconds. She can still walk and dodge: get out of the way of his sword.
 - He blocks bullets too, at any distance and even while he runs. When she
   shoots at him he raises his sword, and for a moment it stops everything
   that comes from in front of him. About 1 time in 10 he doesn't, and then
@@ -335,7 +335,7 @@ INSTALLATION
        Peripeteia\BepInEx\plugins\MeleeOverhaul\MeleeOverhaul.dll
    (the sounds and the Hook's and Katana's models are built into the DLL).
 5. Start the game. The console (and BepInEx\LogOutput.log) now shows
-       Melee Overhaul 1.5.11 loaded
+       Melee Overhaul 1.5.12 loaded
 
 Steam Deck / Linux (Proton): BepInEx only loads with this in the game's
 launch options (Steam > right-click Peripeteia > Properties > General >
@@ -657,3 +657,5 @@ her when she runs.
 - With both barrels empty Iskander has to reload his shotgun. He does it when
 she is out of his sight, and may wait behind his cover with it until she
 comes out (with Enhanced Combat AI 1.63.0). (Melee Editor: Shift+8)
+1.5.12 - After a perfect block Iskander always strikes back with a fast slash,
+never with the delayed one.

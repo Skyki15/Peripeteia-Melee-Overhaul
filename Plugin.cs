@@ -21,7 +21,7 @@ public class Plugin : BasePlugin
 {
     public const string Guid = "community.peripeteia.meleeoverhaul";
     public const string Name = "Melee Overhaul";
-    public const string Version = "1.5.11";
+    public const string Version = "1.5.12";
 
     internal static ManualLogSource L;
     private static System.Action _beforeRender; // kept alive for the before-render hook

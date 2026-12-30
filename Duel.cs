@@ -11,6 +11,8 @@ namespace MeleeOverhaul;
 ///   parry at the usual moment comes too early. After a perfect parry of hers he may do that too. It's always late by the
 ///   same time, so she can learn it.
 /// - Her swing is over and hasn't touched him: he strikes at once.
+/// - He has thrown her blow back, so she can't block for a moment (Stunned): that slash is always a quick one, never a late one
+///   (the user's wish, 2026-12-30), and a perfect parry of hers before that is forgotten.
 /// - Cut after cut: he blocks more and more of them, and the fourth he throws back (a perfect block), until she leaves off for a
 ///   moment or parries him. He doesn't begin to strike into such a row, but as soon as it's over.
 /// - She charges the Sabre's stab in front of him: he gets his guard ready. (That he always blocks it, and parries the
@@ -116,7 +118,7 @@ internal static class Duel
     public static float Begins(NpcMelee.Man man, out bool quick)
     {
         float now = Time.time;
-        quick = HasChance(man);
+        quick = HasChance(man) || (Stunned.Now && NpcMelee.FightsHer(man));
         man.ChanceTill = -10f;
         bool guard = man.GuardAt >= 0f && man.GuardSeen && now >= man.LateAt;
         if (guard || (man.GuardAt >= 0f && !man.GuardSeen))
@@ -148,7 +150,7 @@ internal static class Duel
     public static void ThrownBack(NpcMelee.Man man)
     {
         man.Cuts = 0;
-        man.CutsAt = -10f;
+        man.CutsAt = man.ParriedAt = -10f;
     }
 
     /// <summary>She has met his slash with a perfect parry.</summary>
