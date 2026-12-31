@@ -91,7 +91,7 @@ internal static partial class NpcMelee
 
     private static bool WantsStab(Man m)
     {
-        if (!Plugin.Enabled.Value || m.Leap is not null || Time.time < m.NextStab || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Time.time < m.Until
+        if (!Plugin.Enabled.Value || m.Leap is not null || m.Catches || Time.time < m.NextStab || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Time.time < m.Until
             || Time.time < m.StunTill || Time.time < m.NoLeapTill || (m.On && (m.Act != Act.Stance || m.Wait > 0f))
             || (EditMove >= 0 && ReferenceEquals(m, EditMan)) || !InFight(m)) return false;
         float far = Distance(m);
@@ -104,13 +104,13 @@ internal static partial class NpcMelee
     }
 
     /// <summary>Nothing between him and the one he fights, on level ground.</summary>
-    private static bool Open(Man m)
+    private static bool Open(Man m, float most = 100f)
     {
         Vector3 him = m.Ec.transform.position, at = m.Ec.currentTarget.position;
         if (Math.Abs(at.y - him.y) > StabLevel || Blocked(m, him + Vector3.up * 0.3f, at)) return false;
         var way = at - him;
         way.y = 0f;
-        float far = way.magnitude - StabStop;
+        float far = Math.Min(way.magnitude, most) - StabStop;
         return far <= 0f || Room(m, way.normalized, far) >= far - 0.1f;
     }
 
@@ -190,30 +190,34 @@ internal static partial class NpcMelee
             Relents(m);
             return now;
         }
-        if (m.T < 1f && !Shaken(m) && Util.Alive(m.Ec.currentTarget)) return now;
+        if ((m.T < 1f || (m.Catches && Bides(m))) && !Shaken(m) && Util.Alive(m.Ec.currentTarget)) return now;
         m.Now = now;
         if (m.T < 1f || !Util.Alive(m.Ec.currentTarget) || !Goes(m))
         {
             m.NextStab = Time.time + 2f;
+            m.Catches = false;
             Enter(m, Act.Stance);
             m.Wait = 0.2f;
             return now;
         }
         Enter(m, Act.Cut);
+        m.Catches = false;
         m.NextStab = Time.time + StabAgain; // (she may stun him in the middle of it)
         CutStarts(m);
         Sound(m, SwingSounds.Pick() ?? m.Whoosh);
         return now;
     }
 
+    internal static bool Reckons; // (the bench: whether he thought the last one would get to her)
+
     /// <summary>He lunges now: which way, and how far. False: she's too far away or behind something by now, or not before him.</summary>
     private static bool Goes(Man m)
     {
         var to = ToStab(m);
-        float far = to.magnitude;
+        float far = to.magnitude, most = m.Catches ? CatchDash : StabDash;
         Vector3 him = m.Ec.transform.position, at = m.Ec.currentTarget.position, ahead = m.Ec.transform.forward;
         ahead.y = 0f;
-        string why = far - StabStop > StabDash + 0.5f ? "too far away by now" : Math.Abs(at.y - him.y) > StabLevel + 0.5f ? "above or below him by now"
+        string why = far - StabStop > most + 0.5f ? "too far away by now" : Math.Abs(at.y - him.y) > StabLevel + 0.5f ? "above or below him by now"
                    : far > 0.5f && Vector3.Angle(to, ahead) > StabTurn ? "not before him any more" : Blocked(m, him + Vector3.up * 0.3f, at) ? "behind something by now" : null;
         if (why is not null)
         {
@@ -221,8 +225,11 @@ internal static partial class NpcMelee
             return false;
         }
         m.StabWay = far > 0.5f ? to / far : ahead.normalized;
-        m.StabFar = Room(m, m.StabWay, Mathf.Clamp(far - StabStop + StabMore, StabMore, StabDash));
-        return true;
+        m.StabFar = Room(m, m.StabWay, Mathf.Clamp(far - StabStop + StabMore, StabMore, most));
+        Reckons = !m.Catches || Arrives(m);
+        if (!m.Catches || !LooksOn || Reckons) return true;
+        if (_catchLogs++ < 40) Plugin.L.LogInfo($"{m.Ec.gameObject.name} holds his stab back: she runs on, he wouldn't get to her ({far:F1} m away). His guard is free again.");
+        return false;
     }
 
     // ------------------------------------------------------------------ the lunge

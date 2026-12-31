@@ -22,12 +22,15 @@ namespace MeleeOverhaul;
 /// </summary>
 internal static partial class NpcMelee
 {
-    private const float ShotFrom = 5f, ShotMost = 16f;     // metres to the one he fights
-    private const float ShotClose = 3f;                    // nearer than that he takes the sword in both hands again
+    private const float ShotFrom = 3f, ShotMost = 16f;     // metres to the one he fights, when he reaches for it (the user, 2026-12-31: nearer his slash comes first; before from 5 m, and nearer than 3 m
+                                                           // he put it away again: she only had to come near. Now he goes through with it however near she is)
+    private const float ShotShown = 5f;                    // ... as a feint, and in the guessing game (NpcGuess): not so near
+    private const float ShotRoom = 0.7f;                   // the shot begins at least so far before her
+    private const float ShotClose = 3f;                    // a feint he breaks off nearer than that; and with nothing more to fire he hurries then
     private const float ShotAngle = 50f;                   // degrees off his front
     // Seconds: the hand to the gun, the gun out and up, aiming before the first and before the second barrel, the gun still up
     // after the last one, back to his hip, the hand back on the hilt.
-    private const float ReachTime = 0.3f, DrawTime = 0.36f, AimFirst = 0.35f, AimAgain = 0.6f, ShotStay = 0.35f, ShotStayLess = 0.2f, BackHome = 0.42f, HiltTime = 0.32f;
+    private const float ReachTime = 0.3f, DrawTime = 0.36f, AimFirst = 0.35f, AimAgain = 0.6f, ShotStay = 0.2f, BackHome = 0.42f, HiltTime = 0.32f;
     private const float Hurries = 1.7f;                    // so much faster when he breaks it off
     private const float AimLag = 0.1f, AimLagLast = 0.04f; // seconds until his aim has caught up when the one he fights runs another way; and once he pulls the trigger
     private const float PaceSeen = 18f, PaceMost = 15f, Jumped = 2f; // how fast he sees such a change (1/s); m/s; metres in one frame: that was no running
@@ -334,9 +337,13 @@ internal static partial class NpcMelee
             m.FightAt = s.FightAt = Time.time;
             return;
         }
+        if (m.Catches && !m.CatchShot) return; // (NpcCatch: his stab gets to her)
         bool load = Empty(s);
+        if (m.Catches && load) return;
         if (!(load ? WantsLoad(m, s) : WantsShot(m, s))) return;
         Draws(m, s, load, !load && Pretends(m));
+        if (m.Catches) s.Left = 1; // (right after her roll: one shot, she comes back for the next stab)
+        m.Catches = false;
     }
 
     /// <summary>His hand goes to it: to shoot, to reload it, or as a feint.</summary>
@@ -490,8 +497,8 @@ internal static partial class NpcMelee
                 if (s.Fake) { } // (he only shows it)
                 else if (s.Left <= 0) // back to his hip with it, empty or not (NpcReload); with a gun in her hands he needs his guard now
                 {
-                    bool armed = her && s.ArmedAt >= 0f;
-                    if (s.Steady >= (armed ? ShotStayLess : ShotStay)) (s.Going, s.Hurry) = (false, armed);
+                    // (always in a hurry, so his guard may come up: the user, 2026-12-31. Calmly he stood open to her for 1.1 s after every shot)
+                    if (s.Steady >= ShotStay) (s.Going, s.Hurry) = (false, true);
                 }
                 else if (her)
                 {
@@ -568,7 +575,7 @@ internal static partial class NpcMelee
         if (Shaken(m) || now < m.StunTill) return "he's hit";
         if (m.Leap is not null || !StillFights(m) || (her && Refs.Health.dead)) return "the fight is over";
         if (load && her && m.ShotAt > s.LoadAt && !AtTheReady(m, s)) return "he's shot at";
-        if (FarFrom(m) < (AtTheReady(m, s) || (load && her && (s.Load >= PocketAt || Hidden(m, s) > 0f)) ? LurkClose : load ? LoadClose : ShotClose)) // (a wall between them, or the shells in his hand: he goes on)
+        if (FarFrom(m) < (!load && !s.Fake && s.Left > 0 ? 0f : AtTheReady(m, s) || (load && her && (s.Load >= PocketAt || Hidden(m, s) > 0f)) ? LurkClose : load ? LoadClose : ShotClose)) // (a wall between them, or the shells in his hand: he goes on)
             return "she's too close";
         if (!her) return null;
         if (load) return s.Load < PocketAt && Hidden(m, s) <= 0f && now - s.OutAt >= OutFor ? "she has come out" : null;
@@ -608,8 +615,25 @@ internal static partial class NpcMelee
     }
 
     /// <summary>
-    /// The shot, by the game's own gun as the game fires it (iskandershotgun.shootshotgun). At her its pellets do less than the game's 20
-    /// each: from near by all ten of them hit, and that would be the end of her twice over.
+    /// A shot of the game's begins at the muzzle, and that's up to 1.4 m before him: with her nearer than that it would be in her or behind her,
+    /// and the shot would miss (the game takes it back only out of a wall). Then it begins this far before her instead.
+    /// </summary>
+    private static bool ShortOf(Man m, Vector3 at, Vector3 muzzle, out Vector3 from)
+    {
+        from = muzzle;
+        var to = at - m.Ec.transform.position;
+        to.y = 0f;
+        float far = to.magnitude;
+        if (far < 0.01f) return false;
+        to /= far;
+        if (Vector3.Dot(at - muzzle, to) >= ShotRoom) return false;
+        from = at - to * Mathf.Clamp(far - 0.45f, 0.45f, ShotRoom); // (not out of his own body either)
+        return true;
+    }
+
+    /// <summary>
+    /// The shot, by the game's own gun as the game fires it (iskandershotgun.shootshotgun). At her it's 9 pellets of 10, as
+    /// from any 12 gauge (the game's own: 10 of 20, and from near by that would be the end of her twice over).
     /// </summary>
     private static void Fire(Man m, Shotgun s)
     {
@@ -619,7 +643,7 @@ internal static partial class NpcMelee
         s.KickAt = Time.time;
         var gun = s.Gun;
         bool her = ForHer(m);
-        int damage = gun.DMG, before = Refs.Health.HP;
+        int damage = gun.DMG, pellets = gun.ShotNumber, before = Refs.Health.HP;
         gun.CurrentAmmoCount = 2;
         gun.ShotTimer = 0f;
         gun.Cycled = true;
@@ -627,15 +651,24 @@ internal static partial class NpcMelee
         if (!Util.Alive(gun.owner)) gun.owner = Util.Alive(m.Sword.owner) ? m.Sword.owner : m.Ec.transform;
         var layers = s.Script.ignorelayers; // (what it hits: the level and her)
         if (!her) layers.m_Mask |= 1 << BodyLayer;
-        // (the same for the whole shell however many pellets it has: with Enhanced Combat AI 1.65.0 they are nine, not ten)
-        if (her) gun.DMG = Mathf.Max(1, Mathf.RoundToInt(m.Who.PelletDamage * 10f / Mathf.Max(1, gun.ShotNumber)));
+        // (9 x 10 like every 12 gauge in Enhanced Combat AI 1.65.0: the user, 2026-12-31; before 70 for the whole shell)
+        if (her) (gun.DMG, gun.ShotNumber) = (m.Who.PelletDamage, m.Who.Pellets);
+        var muzzle = gun.muzzle;
+        bool near = Util.Alive(muzzle);
+        Vector3 at = near ? muzzle.localPosition : Vector3.zero, from = Vector3.zero;
+        near = near && ShortOf(m, s.At, muzzle.position, out from);
         try
         {
+            if (near) muzzle.position = from;
             gun.Fire(s.At, layers, 1);
             gun.releaseTrigger();
             gun.gunUpdate();
         }
-        finally { gun.DMG = damage; }
+        finally
+        {
+            (gun.DMG, gun.ShotNumber) = (damage, pellets);
+            if (near) muzzle.localPosition = at;
+        }
         if (_shotLogs++ < ShotLogs)
             Plugin.L.LogInfo($"{m.Ec.gameObject.name} fires his shotgun{(her ? $": {s.Why}" : "")}; {FarFrom(m):F1} m away, aimed {(DeadOn(m) - s.At).magnitude:F1} m off, moving at {s.MidPace.magnitude:F1} m/s" +
                              $"{(her ? $"; her health {before} -> {Refs.Health.HP}{(DodgeLink.Dodging ? ", she's dodging" : Block.Blocking ? ", her guard is up" : "")}" : "")}, {(s.Breech is null ? "never empty" : $"{s.Loaded} left in it")}.");

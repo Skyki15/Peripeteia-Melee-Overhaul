@@ -63,7 +63,7 @@ internal static partial class NpcMelee
         if (Feints <= 0f || !FightsHer(m)) return false;
         float chance = m.FakeRow > 0 ? FakeAgain : Threatened(m) ? FakeArmed : Time.time - m.ParriedAt < ParriedFor ? FakeParried : FakeChance;
         // (These are moments to strike, not to play.)
-        bool now = Duel.HasChance(m) || Stunned.Now || EnemyGuard.SheLoads(m) || CureAt() >= 0f || Unseen(m) || Refs.Health.dead;
+        bool now = Duel.HasChance(m) || m.Catches || Stunned.Now || EnemyGuard.SheLoads(m) || CureAt() >= 0f || Unseen(m) || Refs.Health.dead;
         if (now || m.FakeRow >= FakeMost || UnityEngine.Random.value >= chance * times * Feints)
         {
             m.FakeRow = 0;
@@ -166,7 +166,7 @@ internal static partial class NpcMelee
 
     /// <summary>From here he could grab his shotgun before her eyes.</summary>
     private static bool ShowsGun(Man m, float far) =>
-        far >= ShotFrom && far <= ShotMost && m.Shot is { Worn: true } s && s.Gun.started && Time.time >= s.NextTempt && Ahead(m, ShotAngle) && !LeapsRather(m) && FreeShot(m, ShotTarget(m));
+        far >= ShotShown && far <= ShotMost && m.Shot is { Worn: true } s && s.Gun.started && Time.time >= s.NextTempt && Ahead(m, ShotAngle) && !LeapsRather(m) && FreeShot(m, ShotTarget(m));
 
     /// <summary>
     /// She could shoot him, so he waits; and meanwhile he shows her an opening that is none: near by with a slash, a few metres away

@@ -109,7 +109,7 @@ internal static partial class NpcMelee
         if (!Aimed(m, s) || (s.Lurks && !OnHer(m, s)) || !FreeShot(m, ShotTarget(m)))
         {
             s.FireAt = -1f;
-            if ((s.Lost += dt) > LostMost) PutAway(m, s, "she's behind something", false);
+            if ((s.Lost += dt) > LostMost) PutAway(m, s, "she's behind something", s.Fired > 0);
             return;
         }
         if (s.Lost > HidBefore) s.BackAt = now;

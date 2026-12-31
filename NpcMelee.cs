@@ -133,6 +133,17 @@ internal static partial class NpcMelee
         public float BackAt = -10f;         // when that was (-10: it's settled)
         public float Flees = 0.5f;          // how likely she gets away from him then, as he sees it (0..1)
 
+        // her stab, and a dodge right after it (NpcCatch)
+        public float HerStabAt = -1f;       // when she began the last one at him (-1: it's settled)
+        public int Tricks;                  // so many times in a row she has dodged right after it
+        public float TrickAt = -100f;       // ... the last time then
+        public float DodgeAt = -1f, DodgeOver = -100f; // since when she dodges (-1: she doesn't); when the last one was over
+        public bool RollOnly, Rolled;       // this dodge began right after a side step, so it's a roll; the last one was one
+        public bool Catches, CatchShot;     // he's after her because of it; with his shotgun
+        public float CatchAfter;            // so many seconds after she's up again he lunges
+        public Vector3 TrickFrom, TrickPace; // where she was last frame, and how she goes (m/s)
+        public Vector3 UpFrom;              // where she was on her feet again after her last dodge
+
         // the stab (NpcStab)
         public float NextStab = -10f;       // not before
         public Vector3 StabAt, StabPace;    // where the one he fights was last frame, and how that one runs (m/s)
@@ -229,7 +240,7 @@ internal static partial class NpcMelee
         m.StunTill = Time.time + seconds;
         m.Until = Math.Min(m.Until, Time.time);
         m.ChanceTill = -10f;
-        m.Back = m.Quick = false;
+        m.Back = m.Quick = m.Catches = false;
         StayDown(m, seconds + 0.5f);
         if (!m.On || m.Leap is not null || m.Act is not (Act.Wind or Act.Cut or Act.Guard or Act.Gather)) return; // (in the air he comes down first)
         m.Late = 0f;
@@ -306,6 +317,7 @@ internal static partial class NpcMelee
         if (!Plugin.Enabled.Value || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return 0;
         if (Leaping(m) || Stabbing(m) || (Recovers(m) && m.Move == NpcMoves.Stab)) return 5;
         if (Shooting(m)) return 6;
+        if (m.Catches && m.Act is Act.Stance or Act.Guard) return 1; // (after her)
         bool plays = Plays(m);
         if (FakesBlade(m)) return plays ? 3 : Threatened(m) ? 4 : 1; // (no blow: after one he'd be led out of her reach. In the guessing game his feet mustn't tell her which it is.)
         if (plays && m.Act == Act.Guard && m.ForShots) return 1; // (he goes in behind it)
@@ -316,7 +328,7 @@ internal static partial class NpcMelee
     public static int Sees(IntPtr enemy)
     {
         if (!Plugin.Enabled.Value || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return 0;
-        return Duel.HasChance(m) ? 2 : Heals(m) ? 3 : Duel.AtHerGuard(m) ? 1 : 0;
+        return Flees(m) ? 4 : Duel.HasChance(m) || m.Catches ? 2 : Heals(m) ? 3 : Duel.AtHerGuard(m) ? 1 : 0;
     }
 
     /// <summary>Metres over the ground from him to her, whomever he fights.</summary>
@@ -370,6 +382,7 @@ internal static partial class NpcMelee
                     SeesHerHeal(m);
                     LeapTick(m, Time.deltaTime);
                     BackTick(m);
+                    CatchTick(m, Time.deltaTime);
                     StabTick(m, Time.deltaTime);
                     ShotTick(m);
                     FeintTick(m);
@@ -625,7 +638,7 @@ internal static partial class NpcMelee
         m.T = Math.Min(1f, m.T + dt / (m.T < 0f ? BackTime : Math.Max(BackTime, Over(m, stance) / 550f)));
         m.Wait = Duel.HasChance(m) ? 0f : m.Wait - dt;
         var now = Blend(m.From, stance, Ease(m.T));
-        if (Recovers(m) || m.Wait > 0f || m.W < 1f || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Distance(m) > (Duel.HasChance(m) ? Duel.ChanceReach : StartReach) || !Ahead(m, StartAngle)
+        if (Recovers(m) || m.Wait > 0f || m.W < 1f || m.Catches || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Distance(m) > (Duel.HasChance(m) ? Duel.ChanceReach : StartReach) || !Ahead(m, StartAngle)
             || Time.time < m.StunTill || ((EnemyGuard.HoldsBack(m) || Plays(m)) && !Duel.HasChance(m)) || Duel.AtHerGuard(m) || Duel.InHerRow(m)) return now;
         m.Now = now;
         if (Plays(m)) // (else Guesses begins them)

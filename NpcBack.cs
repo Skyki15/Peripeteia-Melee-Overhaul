@@ -37,7 +37,7 @@ internal static partial class NpcMelee
         m.Back = true;
         m.BackAt = Time.time;
         m.Thrust = UnityEngine.Random.value < Mathf.Lerp(Thrusts.Least, Thrusts.Most, m.Flees);
-        m.Until = Math.Min(m.Until, Time.time + BackAfter);
+        m.Until = Math.Min(m.Until, Time.time + (Expects(m) ? LooksFirst : BackAfter)); // (NpcCatch: is she off again?)
     }
 
     /// <summary>In Update: has she got away in time, whichever of the two it was? Then he'll sooner thrust the next time.</summary>

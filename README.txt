@@ -1,4 +1,4 @@
-Melee Overhaul 1.5.13 (Peripeteia)
+Melee Overhaul 1.5.14 (Peripeteia)
 ==================================
 
 Melee Overhaul reworks how the sabre, the Sword of Stalingrad and the SKS
@@ -55,13 +55,14 @@ Sabre
   him. He doesn't stab while she shoots at him, and he needs 5 to 9 seconds
   before the next one.
 - Every Iskander carries his sawn-off shotgun at his left hip, the one
-  from the Cheat Menu too. When she is 5 to 16 metres away and can't
+  from the Cheat Menu too. When she is 3 to 16 metres away and can't
   shoot back (her gun is empty, she reloads, has no gun in her hands or
   looks away), he draws it with his left hand and aims at her, and walks
   about with it. He doesn't draw it while her guard is up. The sword stays
-  in his right hand. Each barrel does about 70 damage to her if all its
-  pellets hit. His aim goes along with her when she runs or jumps, so
-  running past him doesn't help: dodge, block or get behind a wall.
+  in his right hand. Each barrel fires 9 pellets, and each of them does 10
+  damage to her, like the shell of every 12 gauge. His aim goes along with
+  her when she runs or jumps, so running past him doesn't help: dodge, block
+  or get behind a wall.
 - About one time in three he fires at once. Otherwise he keeps aiming for
   up to 2 seconds and watches what she does:
   - She blocks and holds it, even while he is still drawing: after about
@@ -70,15 +71,17 @@ Sabre
   - She side steps or rolls: he fires right after it, in the short moment
     when she can't dodge again.
   - She runs for cover or away from him: he fires while he can see her.
-  - She comes at him: he fires before she reaches him.
+  - She comes at him: he fires before she reaches him. He doesn't put the
+    gun away because she is near.
   - She heals, out of her hand or out of the inventory: he fires at once,
     or stabs her if that is quicker.
   - Nothing of all that: he fires, or he puts the gun away again and only
     wanted to scare her.
 - He can't strike or block with the shotgun in his hand, but he puts it
-  away when she comes near, hits him or can shoot back. It always goes
-  back to his hip after the shots. He needs 9 to 14 seconds before the
-  next time, and he leaves the shotgun behind when he dies.
+  away when she stuns him or can shoot back. After his last shot it always
+  goes back to his hip, and fast: he can block again after about 0.2
+  seconds. He needs 9 to 14 seconds before the next time, and he leaves the
+  shotgun behind when he dies.
 - Two shells are in the shotgun. He reloads it when she has been out of his
   sight for a second, for example to heal behind something, never in front
   of her. He breaks the barrels open, shakes the empty shells out, holds the
@@ -129,6 +132,17 @@ Sabre
   comes too early. Wait until he stops, then press block. After a perfect
   block of hers he may do that as well.
 - When she swings at him and misses he strikes at once.
+- He learns the trick "Sabre stab, side step, roll" (with the mod Dodge).
+  The first time she gets away with it. When she does it again right after
+  that he expects it: he runs after her, draws his sword back while she
+  rolls and lunges as she gets up, before she can dodge again. If she is too
+  far away for that he fires his shotgun then. Raise the guard as she gets
+  up: it helps against both, and after a lunge he stands open as always. If
+  she keeps running after the roll and his lunge wouldn't reach her, he
+  holds it back and throws a grenade at once instead (with Enhanced Combat
+  AI 1.65.1). If he can't throw one just then, he can block again at once.
+  When she hasn't done it for 8 seconds, or stays near him after a stab, he
+  has forgotten it.
 - He feints. He begins a slash, his stab or the draw of his shotgun just as
   if he meant it, and takes it back. About one attack in four is one, more
   while she has a loaded gun out, and never more than two in a row.
@@ -408,7 +422,7 @@ INSTALLATION
        Peripeteia\BepInEx\plugins\MeleeOverhaul\MeleeOverhaul.dll
    (the sounds and the Hook's and Katana's models are built into the DLL).
 5. Start the game. The console (and BepInEx\LogOutput.log) now shows
-       Melee Overhaul 1.5.13 loaded
+       Melee Overhaul 1.5.14 loaded
 
 Steam Deck / Linux (Proton): BepInEx only loads with this in the game's
 launch options (Steam > right-click Peripeteia > Properties > General >
@@ -764,3 +778,15 @@ seconds after it (before: 0.6).
 to the middle of the map.
 - The Sword of Stalingrad has no perfect block against blades any more, but
 its block always takes 65 percent of the damage off (before: 50).
+1.5.14 - Iskander learns the trick "Sabre stab, side step, roll". From the
+second time in a row he is there when she gets up, with his stab or with his
+shotgun. Raise the guard then. If she runs on and he can't reach her, he
+holds the stab back and throws a grenade at once (the grenade needs Enhanced
+Combat AI 1.65.1).
+- Iskander's shotgun does 9 x 10 damage per shell, like every 12 gauge
+(before: 70 in all).
+- Iskander draws his shotgun from 3 to 16 metres (before: 5 to 16). He
+doesn't put it away any more when she runs up to him.
+- After his shots he puts the shotgun away faster and can block again sooner.
+- Fixed: a Sabre stab charged above 70 percent could hurt the same enemy
+several times. Now it hits everyone in its way only once.

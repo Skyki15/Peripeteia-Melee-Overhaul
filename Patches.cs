@@ -571,6 +571,7 @@ internal static class Patches
             // sword does [Combo] TwoHandedDamage, or JumpAttackDamage with the jump attack.
             var sabre = Block.DrawnSabre();
             var guard = Guarded.No;
+            if (sabre is not null && sabre.Pointer == __instance.Pointer && Combo.GameStab && MultiHit.Again(collision)) return false; // (the stab, on its way through their other limbs)
             if (Plugin.Enabled.Value && sabre is not null && sabre.Pointer == __instance.Pointer && __instance.objectsTouched < 1)
             {
                 guard = TheirGuard(collision, out var who);
@@ -679,6 +680,7 @@ internal static class Patches
             if (_meleeDepth > 0 && _hitLogs < 40 && !IsPlayer(__instance)) LogSabreHit(__instance, __args);
             if (KillEnergy.Watching) KillEnergy.Strikes(__instance, false); // someone without hit boxes (else HitBoxPrefix came first)
             if (IsPlayer(__instance) && Blocked()) return false; // skip the damage
+            if (_stabbed is not null && _meleeDepth > 0 && !IsPlayer(__instance)) MultiHit.Hurt(__instance);
         }
         catch (Exception e) { Util.Warn("damage", e); }
         finally { Prof.Stop(Prof.Hits, t); }

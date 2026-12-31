@@ -49,7 +49,8 @@ public static class Api
 
     /// <summary>
     /// What this enemy sees in her just now, blade against blade: 0 = nothing special, 1 = her guard is up, so he waits before he strikes
-    /// (go round her), 2 = she has just swung past him, now is the moment (go in), 3 = she heals before his eyes (go in).
+    /// (go round her), 2 = she has just swung past him, now is the moment (go in), 3 = she heals before his eyes (go in),
+    /// 4 = she has dodged away from him and runs on, out of his reach (1.5.14: the moment for a grenade).
     /// </summary>
     public static int EnemySees(EnemyController enemy)
     {

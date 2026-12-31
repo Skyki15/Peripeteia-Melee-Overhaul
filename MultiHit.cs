@@ -13,6 +13,10 @@ namespace MeleeOverhaul;
 /// For the drawn sabre, once the game has done that, the blade is made sharp again (as it was just before the hit)
 /// for the rest of the swing: each enemy can be hit once per swing (more limbs of the same body don't count again),
 /// up to MaxTargets. When the swing is over the blade is made blunt again (NotSharp), as the game would have.
+///
+/// The Sabre's stab is the other way round (1.5.14): charged above 70 % the game never makes the blade blunt (it's to run
+/// through and stick in walls), and each limb it met on its way did the whole damage again, up to six times to Iskander.
+/// It still runs through, but each body takes it once (Again, Hurt).
 /// </summary>
 internal static class MultiHit
 {
@@ -56,6 +60,17 @@ internal static class MultiHit
         }
         return true;
     }
+
+    /// <summary>The Sabre's stab touches somebody it has hurt already: nothing more of it for them.</summary>
+    public static bool Again(Collision collision)
+    {
+        if (!On || HitThisSwing.Count == 0) return false;
+        var target = TargetOf(collision);
+        return target != IntPtr.Zero && HitThisSwing.Contains(target);
+    }
+
+    /// <summary>The Sabre's stab does its damage to them. (Not at the first touch: that can be something of theirs that takes none.)</summary>
+    public static void Hurt(HealthScript hs) => Stopped(hs);
 
     /// <summary>His guard stopped the blade (EnemyGuard): this swing doesn't count for him any more.</summary>
     public static void Stopped(HealthScript hs)

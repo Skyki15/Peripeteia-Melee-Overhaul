@@ -237,6 +237,7 @@ internal static class EnemyGuard
     private static void DecideDash(NpcMelee.Man man)
     {
         bool holds = NpcMelee.Holds(man), sees = Before(man, Refs.Movement.transform.position, DashSight), comes = ComesHisWay(man);
+        if (_stab && !_knife && comes) NpcMelee.SheStabs(man);
         man.Verdict = holds && sees && man.OpenTo != _attack ? Guarded.Perfect : Guarded.No;
         if (_asked++ < 30)
             Plugin.L.LogInfo($"{man.Ec.gameObject.name}: her {(_knife ? "stab with the Bayonet" : Special.Now == Special.Kind.Dash ? "dash cut" : "stab")} comes from {(sees ? "in front of" : "behind")} him, {NpcMelee.Distance(man):F0} m away: " +

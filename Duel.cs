@@ -33,8 +33,8 @@ internal static class Duel
 
     // Her misses.
     private const float SeesMiss = 0.1f;              // seconds after the end of her swing
-    private const float ChanceFor = 0.7f;             // seconds: then it's too late for it
-    private const float ChanceFar = 4.5f;             // metres to her: farther away there's nothing to strike at
+    internal const float ChanceFor = 0.7f;            // seconds: then it's too late for it
+    internal const float ChanceFar = 4.5f;            // metres to her: farther away there's nothing to strike at
     public const float ChanceReach = 3.3f;            // ... and from here he begins that slash (he steps in with it)
 
     private const float Slips = 0.2f;                 // so often he doesn't see her guard, or her miss
