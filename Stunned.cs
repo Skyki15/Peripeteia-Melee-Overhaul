@@ -23,11 +23,12 @@ internal static class Stunned
     public static bool Now => Since < Plugin.StunTime.Value;
 
     /// <summary>His guard has just stopped her blow perfectly.</summary>
-    public static void By(HealthScript hs)
+    /// <param name="with">for the log, if it isn't one of the mod's own moves</param>
+    public static void By(HealthScript hs, string with = null)
     {
         if (Now) return; // (one blow can touch him many times)
         _at = Time.time;
-        string what = Special.Now switch
+        string what = with ?? Special.Now switch
         {
             Special.Kind.Dash => "dash cut", Special.Kind.Spin => "spin cut", _ => Combo.GameStab ? "stab" : "cut",
         };

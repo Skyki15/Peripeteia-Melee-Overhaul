@@ -67,7 +67,7 @@ internal static class NpcMoves
         public Vector3 Edge;            // where its edge faces that leads the cuts (of two: the one on his knuckles' side)
         public float Length, Hilt;      // metres from the pommel to the tip, and to the crossguard
         public int Health;              // what he starts with, if the game gives him less
-        public int Damage, SlamDamage, StabDamage, PelletDamage; // of one slash, of the slam, of the stab, of one pellet of his shotgun at her
+        public int Damage, SlamDamage, StabDamage, PelletDamage; // of one slash, of the slam, of the stab, of one pellet of his shotgun at her (of ten)
         // How his hands and the sword's grab points (that the game puts them on) are turned to each other, and how a hand
         // sits on its forearm unturned: his skeleton's own.
         public Quaternion RightHand, LeftHand, RightRest, LeftRest;
@@ -91,8 +91,8 @@ internal static class NpcMoves
         // (Measured on the game's own model, Tools\EnemyGuard\pose.)
         Pommel = new Vector3(-0.0128f, 0.0165f, -0.407f), Along = new Vector3(0.13608f, 0.98535f, 0.10281f),
         Edge = new Vector3(-0.20066f, -0.07422f, 0.97685f), Length = 1.598f, Hilt = 0.32f,
-        Health = 900, // (the user's wish, 2026-12-30: his enemy selves, 750 of the prefab and 825 in level 6; his friendly ones have 1400 to 2825)
-        Damage = 30, SlamDamage = 150, StabDamage = 60, PelletDamage = 7, // (the user's wishes of 2026-12-30; the game's own blade 75)
+        Health = 1000, // (the user's wish, 2026-12-30: his enemy selves, 750 of the prefab and 825 in level 6; his friendly ones have 1400 to 2825)
+        Damage = 30, SlamDamage = 150, StabDamage = 50, PelletDamage = 7, // (the user's wishes of 2026-12-30, the stab's of 2026-12-31; the game's own blade 75)
         RightHand = new Quaternion(0.4832f, -0.40409f, -0.49671f, 0.59708f), LeftHand = new Quaternion(-0.71994f, 0.54268f, 0.28934f, -0.32166f),
         RightRest = new Quaternion(-0.17032f, -0.01957f, 0.06698f, 0.98292f), LeftRest = new Quaternion(0.17031f, 0.01953f, 0.06699f, 0.98292f),
         RightFlat = new Quaternion(0.79733f, 0.02521f, 0.03339f, 0.60210f), LeftFlat = new Quaternion(0.77902f, -0.04769f, -0.05969f, 0.62233f),

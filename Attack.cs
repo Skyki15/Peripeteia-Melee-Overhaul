@@ -17,7 +17,7 @@ namespace MeleeOverhaul;
 /// allows (so a combo can be clicked in rhythm). The right button is hidden from the game, but for the Sabre without a
 /// pistol in the left hand (1.5.8, a player's wish): there it's the game's own stab again, held to charge and let go to
 /// stab. Charged up it runs an enemy through and sticks in a wall (she can stand on it and take it back: the "sword
-/// hop"). Its damage, hitbox and motion are the game's; it carries her forward (StabDash).
+/// hop"). Its hitbox and motion are the game's; its damage is StabDash's, which carries her forward too.
 /// </summary>
 internal static class Attack
 {
@@ -137,6 +137,10 @@ internal static class Attack
             result = false;
             return true;
         }
+        // The Bayonet has bounced off his guard (Stunned): the game itself takes its clicks, so they're kept from it here.
+        if (Stunned.Now && Block.BayonetInHand() is not null && Refs.Shooter is { } her
+            && ((her.fire1Bind is { } left && left.Pointer == bind.Pointer) || (her.rmbBind is { } right && right.Pointer == bind.Pointer)))
+            return !(Util.Alive(Refs.Inventory) && Refs.Inventory.invOn);
         if (!ClickMode && !NoStab) return false;
         var s = Refs.Shooter;
         if (!Util.Alive(s)) return false;

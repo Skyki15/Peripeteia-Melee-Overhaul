@@ -1,4 +1,4 @@
-Melee Overhaul 1.5.12 (Peripeteia)
+Melee Overhaul 1.5.13 (Peripeteia)
 ==================================
 
 Melee Overhaul reworks how the sabre, the Sword of Stalingrad and the SKS
@@ -20,19 +20,24 @@ Sabre
 - Blades against blades: her guard also stops swords and bayonets, like
   Iskander's Sword of Stalingrad. Blocking takes half the damage off.
   Press block just before the blade hits (a perfect block) and it does
-  no damage at all. The Katana and the Sword of Stalingrad can do it
-  too. It costs no energy. Swords clash with sounds of their own.
+  no damage at all. The Katana can do it too. The Sword of Stalingrad
+  can't, but its block takes 65 percent off. Blocking blades costs no
+  energy. Swords clash with sounds of their own.
 - Iskander fights with the Sword of Stalingrad the way she does: her two
   slashes, one to three in a row. Each slash does 30 damage once (the
   game's own swing killed her at a touch), with the same light trail on
   the blade as hers. A perfect block doesn't stop him: the next slash of
   the row still comes.
-- As an enemy he has 900 health, in the boss fight of the story as well as
+- As an enemy he has 1000 health, in the boss fight of the story as well as
   out of the Cheat Menu. When he is a friend his health stays as it was.
+- A bullet to the head doesn't kill him at once, as it does everyone in the
+  base game. It does double damage. His arms and legs can't be shot or cut
+  off while he lives. (With Enhanced Combat AI 1.64.0 bullets don't kill
+  anyone else like that either.)
 - When she is 26 to 40 metres away, Iskander leaps at her: 5 to 6 metres
   up (less under a ceiling), over to her, and down on the ground in front of
   her with her own jump attack, for 150 damage. It can't be parried: a
-  perfect block takes half of it off like any block, so get out of the way
+  perfect block takes off no more than any other block, so get out of the way
   or dodge. While she isn't looking at him he does it from 10 metres on. It
   hurts whoever stands within 2 metres of where the sword comes down. He
   aims for where she is running to, until shortly before he lands, so
@@ -43,9 +48,9 @@ Sabre
 - When she is about 3.5 to 6.5 metres away, Iskander can stab: he stops,
   draws the sword back with both hands for half a second, its point at her,
   and lunges at her, up to 7 metres. The lunge is quick: it hits after 0.1
-  seconds. It does 60 damage. He turns after her until he lunges, so don't
+  seconds. It does 50 damage. He turns after her until he lunges, so don't
   dodge too early: do it as he comes. Her guard and a perfect block work
-  too. While he lunges and for 0.6 seconds after it he can't block anything:
+  too. While he lunges and for 0.4 seconds after it he can't block anything:
   no cut, no bullet, and no special attack either. That's the moment to hit
   him. He doesn't stab while she shoots at him, and he needs 5 to 9 seconds
   before the next one.
@@ -54,9 +59,9 @@ Sabre
   shoot back (her gun is empty, she reloads, has no gun in her hands or
   looks away), he draws it with his left hand and aims at her, and walks
   about with it. He doesn't draw it while her guard is up. The sword stays
-  in his right hand. Each barrel has 10 pellets, 7 damage each. His aim
-  goes along with her when she runs or jumps, so running past him doesn't
-  help: dodge, block or get behind a wall.
+  in his right hand. Each barrel does about 70 damage to her if all its
+  pellets hit. His aim goes along with her when she runs or jumps, so
+  running past him doesn't help: dodge, block or get behind a wall.
 - About one time in three he fires at once. Otherwise he keeps aiming for
   up to 2 seconds and watches what she does:
   - She blocks and holds it, even while he is still drawing: after about
@@ -101,19 +106,20 @@ Sabre
   the side or from behind, or before he has noticed her.
 - Normal melee hits don't stun him, he just fights on. (In the base game
   he flinches for up to 1.5 seconds, and the next cuts all hit.) Special
-  attacks that get through do stun him: the Hook's throw and the
-  Bayonet's stab for 1.5 seconds, the dash cut and the jump attack for one
-  second, the Sabre's stab for half a second. His own swing breaks off
+  attacks that get through do stun him: the Hook's throw for 1.5 seconds,
+  the dash cut and the jump attack for one second, the Sabre's stab for
+  0.5 and the Bayonet's stab for 0.2 seconds. His own swing breaks off
   then, and he can't attack or block. An attack that she begins while he
   is stunned hurts him, but doesn't stun him again. The Sword of
   Stalingrad's spin cut doesn't stun him.
-- He never falls for the Katana's dash cut or the Sabre's stab while she
-  is in front of him and he can get his guard up: standing, walking,
-  running, or just beginning to raise his sword he always blocks them
-  perfectly, and he parries the Sword of Stalingrad's spin cut too. They
+- He never falls for the Katana's dash cut, the Sabre's stab or the
+  Bayonet's stab while she is in front of him and he can get his guard up:
+  standing, walking, running, or just beginning to raise his sword he
+  always blocks them perfectly (a thrown Bayonet he knocks out of the
+  air), and he parries the Sword of Stalingrad's spin cut too. They
   hit him when she starts them behind his back, or while he is busy: from
   the moment his sword is raised until his slash or stab is over, for 0.4
-  seconds after a slash that missed her, for 0.6 seconds after his stab,
+  seconds after a slash that missed her, for 0.4 seconds after his stab,
   during his whole leap and just after it, while he throws a grenade or
   has his shotgun in his hand, and while he is stunned. So get out of the
   way of his blow first, then punish it.
@@ -123,20 +129,56 @@ Sabre
   comes too early. Wait until he stops, then press block. After a perfect
   block of hers he may do that as well.
 - When she swings at him and misses he strikes at once.
+- He feints. He begins a slash, his stab or the draw of his shotgun just as
+  if he meant it, and takes it back. About one attack in four is one, more
+  while she has a loaded gun out, and never more than two in a row.
+  - His guard is ready the whole time: her shot into a feint ends on his
+    sword and is wasted, and he blocks the dash cut and the stabs.
+  - If she puts her guard up or dodges, he comes right after it, for real.
+  - If she begins to reload, he goes through with it.
+  - While he waits for her gun to be empty he only feints, to make her
+    shoot.
+  He never feints his leap or a grenade.
+- With a blade in her right hand and a loaded gun in her left it's a
+  guessing game. He doesn't wait for her to reload: he raises his sword
+  (or grabs his shotgun), and she has to guess whether he means it.
+  - He means it and she shoots: he's hit, his attack breaks off, and for
+    half a second he can't stop bullets (150 damage end that sooner).
+  - He means it and she waits: he hits her unless she blocks or dodges.
+    Once he cuts it's too late to shoot, his blade stops the bullets. If
+    he misses her he's open again for a moment.
+  - He feints and she shoots, dodges or presses block too early: he
+    strikes back at once, and bullets don't stop him. One slash, or two
+    if she has her guard up.
+  - He feints and she waits: nothing happens.
+  He learns. If she falls for his feints he feints more often, if she
+  waits he attacks more often. She can use that to trick him.
 - When he takes all of it (a perfect block), her sword bounces off. For
   a second she can't attack, block or shoot the pistol in her left hand,
-  and he strikes back at once with a fast slash that hits after about 0.6
-  seconds. She can still walk and dodge: get out of the way of his sword.
+  but she can still walk and dodge. He strikes back at once, in one of two
+  ways:
+  - A fast slash that hits after about 0.6 seconds. A side step right away
+    gets her out of its reach.
+  - His stab: he draws the sword back, turns after her and lunges up to 7
+    metres. It hits after about 0.8 seconds, so a side step right away is
+    over too soon. Wait for the lunge and side step then: he stands open
+    for 0.4 seconds after it.
+  He begins with one as often as the other, and he learns: if she always
+  gets away at once he stabs more often, if she stays near he slashes more
+  often.
 - He blocks bullets too, at any distance and even while he runs. When she
-  shoots at him he raises his sword, and for a moment it stops everything
-  that comes from in front of him. About 1 time in 10 he doesn't, and then
-  her shots get through for a moment. He can't stop bullets during his own
+  shoots at him he raises his sword, and while it's up it stops everything
+  that comes from in front of him. About 1 time in 10 he doesn't raise it
+  at first, and her shots get through for a moment. Once it's up, luck
+  has no part in it any more. He can't stop bullets during his own
   swing or leap, from the side or from behind, or before he has noticed
   her.
-- While she shoots at him he doesn't strike or leap. He waits behind his
-  guard and strikes as soon as her magazine is empty or she reloads. He
-  also strikes when she hasn't shot at him for 4 seconds or turns her back
-  on him. (He still leaps at her through her fire after a grenade.)
+- While she shoots at him with a gun alone (no blade in the other hand)
+  he doesn't strike or leap. He waits behind his guard and strikes as
+  soon as her magazine is empty or she reloads. He also strikes when she
+  hasn't shot at him for 4 seconds, turns her back on him or swings at
+  him and misses. (He still leaps at her through her fire after a
+  grenade.)
 - He does the same against anyone else he fights: his guard stops other
   people's bullets, swords and bayonets, and his slashes do 30 damage to
   them as well.
@@ -149,18 +191,18 @@ Sabre
   press block before the enemy starts to fire. That bullet flies back,
   but she doesn't swing; the swing is for guns that fire single shots.
 - Combo: attacks chain into fast slashes, left to right and right to left,
-  with a light trail on the blade. You can attack while running.
-- Stab (right click), as long as no pistol is in her left hand (then
-  right click fires the pistol): hold right click and she stands low with
-  both hands on the hilt, the blade pointing ahead. Let go and she lunges
-  with both arms stretched out: up to twice the damage after a second.
-  The stab carries her forward, in mid-air too: 3 metres for a tap, 8
-  metres fully charged (as far as the Katana's dash cut), less when the
-  blade hits something. Held for 0.7 seconds or longer it also
-  does 5 times the damage from behind, runs enemies through and sticks in
-  a wall: you can stand on the sabre, pick it up again and jump on (the
-  "sword hop"). To always have the stab, switch PistolInLeftHand off (see
-  SETTINGS).
+  with a light trail on the blade. You can attack while running. Each
+  slash does 30 damage.
+- Stab (right click), as long as no pistol is in her left hand (then right
+  click fires the pistol): hold right click and she stands low with both
+  hands on the hilt, the blade pointing ahead. Let go and she lunges with
+  both arms stretched out: 50 damage for a quick tap, up to 100 when held
+  for a second. The stab carries her forward, in mid-air too: 3 metres for
+  a tap, 8 metres fully charged (as far as the Katana's dash cut), less
+  when the blade hits something. Held for 0.7 seconds or longer it also
+  runs enemies through and sticks in a wall: you can stand on the sabre,
+  pick it up again and jump on (the "sword hop"). To always have the stab,
+  switch PistolInLeftHand off (see SETTINGS).
 - Carry: the sabre is held one-handed and carried low. When you're not
   blocking or attacking, her sword arm hangs and swings naturally. After
   an attack, a parry or a block it goes straight back down to her side.
@@ -275,8 +317,39 @@ Sword of Stalingrad
   bar back: slashes, spin cut and jump attack.
 - Its own swing sounds.
 - It can block like the sabre (blocked bullets ricochet too), but has no
-  perfect parry against bullets. Against blades it has the perfect block.
+  perfect parry and no perfect block. Its block takes 65 percent of a
+  blade's damage off instead of half.
 - She moves a little slower while carrying it.
+
+Damage of melee weapons
+- A melee weapon always does its own damage, wherever it hits: head, body,
+  arms or legs. In the base game a hit to the head or a cut-off arm or leg
+  kills at once. Not here: an enemy dies when his health is used up.
+- It does twice the damage only when both are true: the enemy hasn't
+  detected her, and she hits him from behind. That goes for every melee
+  weapon and every attack, special attacks too. (The base game has a bonus
+  from behind even in the middle of a fight: 5 times, the Bayonet 30.)
+- The Bayonet's stab (right click) does 50 damage, tapped or held, in her
+  hand or thrown. In the base game it does 10 to 20 and lives off that
+  bonus. Its cuts (left click) keep their own damage.
+- An enemy who only heard something, is looking around or fights someone
+  else hasn't detected her. The first hit tells him about her, so only
+  that one gets the bonus. Once he has lost her completely it takes 5 more
+  seconds.
+
+Stunning enemies
+- Only special attacks stun enemies, and for the same time whoever it is:
+  the Hook's throw 1.5 seconds, the Katana's dash cut and the Sword of
+  Stalingrad's jump attack one second, the Sabre's stab 0.5 seconds, the
+  Bayonet's stab (right click) 0.2 seconds.
+- Normal hits don't stun, except the Sword of Stalingrad's slashes: 0.1
+  seconds, Iskander too. Its spin cut stuns nobody. (In the base game every
+  hit stuns for up to 1.5 seconds.) Enemies fight on while she cuts them, so
+  block, dodge, or stun them first.
+- An attack that she begins while an enemy is stunned hurts him, but
+  doesn't stun him again.
+- The Electric Prod's shock works as in the base game, and so do blades
+  that enemies use on each other.
 
 On her body
 - While they're on her quickslot bar (1-0) but not in her hands, the
@@ -335,7 +408,7 @@ INSTALLATION
        Peripeteia\BepInEx\plugins\MeleeOverhaul\MeleeOverhaul.dll
    (the sounds and the Hook's and Katana's models are built into the DLL).
 5. Start the game. The console (and BepInEx\LogOutput.log) now shows
-       Melee Overhaul 1.5.12 loaded
+       Melee Overhaul 1.5.13 loaded
 
 Steam Deck / Linux (Proton): BepInEx only loads with this in the game's
 launch options (Steam > right-click Peripeteia > Properties > General >
@@ -659,3 +732,35 @@ she is out of his sight, and may wait behind his cover with it until she
 comes out (with Enhanced Combat AI 1.63.0). (Melee Editor: Shift+8)
 1.5.12 - After a perfect block Iskander always strikes back with a fast slash,
 never with the delayed one.
+1.5.13 - The Sabre's slashes do 30 damage (before: 25).
+- The Sabre's stab does 50 damage for a quick tap and 100 fully charged
+(before: 25 to 50).
+- Melee weapons do the same damage wherever they hit. A hit to the head or a
+cut-off arm or leg no longer kills at once.
+- They do twice the damage only from behind on an enemy who hasn't detected
+her (before: 5 times from behind, the Bayonet 30, even in a fight).
+- The Bayonet's stab does 50 damage (before: 10 to 20).
+- Fixed: the Bayonet's stab (right click) didn't stun Iskander. Now it does,
+for 0.2 seconds. He can block it now, like the Sabre's stab.
+- Normal enemies are stunned like Iskander now: only by special attacks, for
+0.2 to 1.5 seconds. Normal hits don't stun them any more, except the slashes
+of the Sword of Stalingrad (0.1 seconds, Iskander too).
+- A bullet to Iskander's head does double damage instead of killing him at
+once. His arms and legs can't be shot off while he lives.
+- While Iskander's sword is up, no bullet from the front gets through.
+- When she swings at Iskander and misses he strikes at once, even if her gun
+is still loaded.
+- New: Iskander feints his slashes, his stab and the draw of his shotgun.
+Shots into a feint end on his sword; block or dodge it and he comes for real.
+- New: against a blade and a loaded gun at once Iskander attacks without
+waiting for her to reload. Guess right and her shot breaks his attack off,
+guess wrong and he strikes back.
+- New: after a perfect block Iskander strikes back with a fast slash or with
+his stab, which catches a side step made too early. He learns which one works.
+- Iskander's stab does 50 damage (before: 60), and he stands open for 0.4
+seconds after it (before: 0.6).
+- Iskander has 1000 health as an enemy (before: 900).
+- Fixed: when an attack stunned him, the Iskander of the Cheat Menu was thrown
+to the middle of the map.
+- The Sword of Stalingrad has no perfect block against blades any more, but
+its block always takes 65 percent of the damage off (before: 50).

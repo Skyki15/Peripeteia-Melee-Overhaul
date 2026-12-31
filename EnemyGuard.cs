@@ -20,6 +20,12 @@ internal enum Guarded { No, Normal, Perfect }
 /// the spin he parries whenever he can block at all (his wishes, 2026-12-28). How likely he blocks a cut, and what else he makes of
 /// what she does: Duel.
 ///
+/// So is the Bayonet's stab (the user's wish, 2026-12-30), the only blow of that knife he can stop: it's the game's own weapon, and only
+/// the mod's own ask here. She may let go of it, then it's a while on its way (KnifeMeets).
+///
+/// In a feint he only looks busy: his guard can come up at any time, and does for every shot of hers (NpcFeint). A blade and a loaded gun
+/// in her hands: then his attacks are a guessing game, and those he means have rules of their own for her bullets (NpcGuess).
+///
 /// But only when he can get his guard up (the user, 2026-12-30). While he's busy with something else (NpcMelee.Exposed) he blocks nothing
 /// at all: what she begins then gets through, the dash cut and the stab before his eyes too, and the first turn of a spin.
 ///
@@ -40,6 +46,7 @@ internal static class EnemyGuard
     private const float CutFar = 3.4f;  // metres: a cut begun farther away won't reach him, so his guard stays down (if it does, it comes up then: Lands)
 
     private static bool _dash, _stab;   // this attack is the dash cut, or the Sabre's stab
+    private static bool _knife;         // ... or the Bayonet's
     private static bool _thrown;        // ... or the hook on its cord
     private static float _startedAt = -10f;
     private static Vector3 _dashWay;    // where it goes, along the ground
@@ -49,7 +56,7 @@ internal static class EnemyGuard
     /// <param name="thrown">the hook on its cord: it's on its way for longer than a swing</param>
     public static void AttackStarts(float reach, bool thrown = false)
     {
-        _dash = false;
+        _dash = _knife = false;
         _thrown = thrown;
         Starts(reach);
     }
@@ -60,10 +67,12 @@ internal static class EnemyGuard
     /// busy (NpcMelee.Exposed): he can't, even if he has turned round or has his guard back by the time she's there.
     /// </summary>
     /// <param name="stab">it's the Sabre's stab</param>
-    public static void DashStarts(Vector3 way, float seconds, bool stab = false)
+    /// <param name="knife">... or the Bayonet's</param>
+    public static void DashStarts(Vector3 way, float seconds, bool stab = false, bool knife = false)
     {
         _dash = true;
         _stab = stab;
+        _knife = knife;
         _thrown = false;
         _dashWay = way;
         _dashFor = seconds;
@@ -104,14 +113,52 @@ internal static class EnemyGuard
     public static Guarded Meets(HealthScript hs, bool again = false)
     {
         if (!Plugin.Enabled.Value || !Util.Alive(hs) || hs.isPlayer || hs.dead) return Guarded.No;
+        // (The slashes every time, also if one follows so fast that she began it while he was still stunned: so short a stun can't hold him.)
+        float stuns = again ? 0f : Stuns();
+        bool slash = stuns <= 0f && !again && Block.IsSlashOnly(Block.DrawnSabre());
         var man = NpcMelee.Find(hs);
-        if (man is null) return Guarded.No;
+        if (man is null)
+        {
+            // Nobody else has a guard, but her special attacks stun everyone, and the Sword of Stalingrad's slashes a little.
+            Stagger.Lands(hs, slash ? Stagger.HeavyStunFor : stuns, slash ? Time.time : _startedAt);
+            return Guarded.No;
+        }
         if (man.Attack != _attack) Decide(man);
         man.Touched = true;
-        man.CutStuns = again || man.DazedBy == _attack ? 0f
-            : _dash ? _stab ? Stagger.StabStunFor : Stagger.DashStunFor : _thrown || Combo.KnifeHeavyHit ? Stagger.StunFor : Combo.JumpAttackHit ? Stagger.JumpStunFor : 0f;
+        man.CutStuns = slash ? Stagger.HeavyStunFor : man.DazedBy == _attack ? 0f : stuns;
         var verdict = Lands(man);
         if (again && verdict != Guarded.Perfect) Decide(man, true); // (a perfect one ends the spin: Stunned)
+        return verdict;
+    }
+
+    /// <summary>For how many seconds the attack she began last stuns whoever it gets through to; 0: an ordinary one.</summary>
+    private static float Stuns() =>
+        _dash ? _knife ? Stagger.KnifeStunFor : _stab ? Stagger.StabStunFor : Stagger.DashStunFor : _thrown ? Stagger.StunFor : Combo.KnifeHeavyHit ? Stagger.KnifeStunFor : Combo.JumpAttackHit ? Stagger.JumpStunFor : 0f;
+
+    /// <summary>The number of the attack she began last.</summary>
+    public static int Latest => _attack;
+
+    /// <summary>
+    /// The Bayonet she has stabbed with lands on <paramref name="hs"/>, in her hand or let go of. On a long way she may have begun
+    /// something else meanwhile, or his guard is down again: then it counts how he stands now, and her new attack stays what it is.
+    /// </summary>
+    /// <param name="attack">the number of that stab (Latest)</param>
+    /// <param name="began">when she began it: one begun while he was stunned doesn't stun him again</param>
+    public static Guarded KnifeMeets(HealthScript hs, int attack, float began, Vector3 way)
+    {
+        Guarded verdict;
+        if (attack == _attack && Time.time - began <= _dashFor) verdict = Meets(hs);
+        else
+        {
+            var now = (_dash, _stab, _knife, _thrown, _dashWay, _dashFor, _startedAt);
+            DashStarts(way, 0f, true, true);
+            verdict = Meets(hs);
+            (_dash, _stab, _knife, _thrown, _dashWay, _dashFor, _startedAt) = now;
+            _attack++; // (he makes up his mind about that one anew)
+        }
+        if (!Util.Alive(hs) || hs.isPlayer) return verdict;
+        if (NpcMelee.Find(hs) is not { } man) Stagger.Lands(hs, Stagger.KnifeStunFor, began);
+        else if (began < man.StunTill) man.CutStuns = 0f;
         return verdict;
     }
 
@@ -146,7 +193,7 @@ internal static class EnemyGuard
         man.Met = false;
         if (!next)
         {
-            man.Judges = !_thrown;
+            man.Judges = !_thrown && !_knife;
             man.Touched = false;
             man.OpenTo = NpcMelee.Exposed(man) ? _attack : -1;
             man.DazedBy = Time.time < man.StunTill ? _attack : -1;
@@ -192,7 +239,7 @@ internal static class EnemyGuard
         bool holds = NpcMelee.Holds(man), sees = Before(man, Refs.Movement.transform.position, DashSight), comes = ComesHisWay(man);
         man.Verdict = holds && sees && man.OpenTo != _attack ? Guarded.Perfect : Guarded.No;
         if (_asked++ < 30)
-            Plugin.L.LogInfo($"{man.Ec.gameObject.name}: her {(Special.Now == Special.Kind.Dash ? "dash cut" : "stab")} comes from {(sees ? "in front of" : "behind")} him, {NpcMelee.Distance(man):F0} m away: " +
+            Plugin.L.LogInfo($"{man.Ec.gameObject.name}: her {(_knife ? "stab with the Bayonet" : Special.Now == Special.Kind.Dash ? "dash cut" : "stab")} comes from {(sees ? "in front of" : "behind")} him, {NpcMelee.Distance(man):F0} m away: " +
                              $"{(man.Verdict == Guarded.No ? holds ? "he can't block it" : "he has no sword to block it with" : comes ? "guard up" : "it goes past him")} ({man.Ec.status}, {NpcMelee.Doing(man)}).");
         if (man.Verdict == Guarded.No)
         {
@@ -228,7 +275,7 @@ internal static class EnemyGuard
     /// A bullet (each pellet of a shotgun) is on its way, <paramref name="hers"/> or somebody else's: true if his sword stops it, then
     /// it does nothing at all to him (the user's wish, 2026-12-26). Bullets are there at once, so his guard comes up with the first
     /// one. He makes up his mind about the shooting, not about each bullet: for a moment his guard takes everything that comes from
-    /// in front of him, or nothing, and if it goes on he makes up his mind again. Unlike with a blow he can do it at a run, from any
+    /// in front of him, or nothing. While it's up it stays up; else he makes up his mind again. Unlike with a blow he can do it at a run, from any
     /// distance, but not in a slash or a leap. While she can go on shooting he doesn't strike (UnderFire).
     ///
     /// The bullet glances off his sword as off hers (Parry.Glance), but only to look at: it hurts nobody.
@@ -261,7 +308,12 @@ internal static class EnemyGuard
             if (!meets || !Util.Alive(hit.collider)) continue;
             var who = NpcMelee.Whose(hit.collider);
             if (who is null || who.Pointer != man.Hp.Pointer) continue;
-            if (Time.time >= man.Until || man.Leap is not null || !Facing(man, way.origin) || NpcMelee.Shaken(man)) return false;
+            bool sweeps = hers && NpcMelee.Sweeps(man);
+            if ((Time.time >= man.Until && !sweeps) || man.Leap is not null || !Facing(man, way.origin) || NpcMelee.Shaken(man))
+            {
+                if (hers) NpcMelee.Caught(man);
+                return false;
+            }
             at = hit.distance;
             GlancesOff(man, gun, way, hit, mask, hers);
             return true;
@@ -284,7 +336,12 @@ internal static class EnemyGuard
         if (now < man.ShotsTill || !NpcMelee.FreeForShots(man, waits) || !NpcMelee.InFight(man) || !Facing(man, from) || NpcMelee.Shaken(man)) return;
         bool up = now < man.Until;
         if (up && !man.ForShots) return; // it's up against a blow
-        bool rests = !waits && now < man.ShotsFrom, takes = !rests && UnityEngine.Random.value < Plugin.EnemyShotChance.Value;
+        bool rests = !waits && now < man.ShotsFrom;
+        if (rests && up) return; // (it comes down by itself in a moment)
+        // Once his sword is up it stays up and stops all of it: luck is only for the first shot. (The user, 2026-12-30: a shell from a
+        // metre away went through a raised sword.)
+        // (And in a feint he has been waiting for just that.)
+        bool takes = !rests && (up || (hers && NpcMelee.Faking(man)) || UnityEngine.Random.value < Plugin.EnemyShotChance.Value);
         if (!rests)
         {
             man.ShotsTill = now + ShotsFor;
@@ -360,8 +417,9 @@ internal static class EnemyGuard
     public static void Waits(NpcMelee.Man man)
     {
         float now = Time.time;
+        if (NpcMelee.Faking(man)) return; // (he shows her an opening)
         if (now > man.ShotAt + 6f || (now < man.Until && !man.ForShots)) return;
-        if (HoldsBack(man))
+        if (HoldsBack(man) && !Duel.HasChance(man)) // (she has swung past him: now he strikes, whatever is left in her gun)
         {
             man.Waited = true;
             if (now < man.OpenTill || NpcMelee.Distance(man) > WaitNear || !NpcMelee.FreeForShots(man) || !NpcMelee.InFight(man) || !Facing(man) || NpcMelee.Shaken(man)) return;
@@ -377,13 +435,13 @@ internal static class EnemyGuard
         if (!man.Waited) return;
         man.Waited = false;
         if (_waitLogs++ < 30)
-            Plugin.L.LogInfo($"{man.Ec.gameObject.name} strikes now: {(Stunned.Now ? "she's stunned" : SheLoads(man) ? "she has to reload" : "she has stopped shooting")} ({Time.time - man.ShotAt:F1} s after her last shot).");
+            Plugin.L.LogInfo($"{man.Ec.gameObject.name} strikes now: {(Stunned.Now ? "she's stunned" : Duel.HasChance(man) ? "he has his chance" : SheLoads(man) ? "she has to reload" : "she has stopped shooting")} ({Time.time - man.ShotAt:F1} s after her last shot).");
     }
 
     private static void GlancesOff(NpcMelee.Man man, Shoot gun, Ray way, RaycastHit hit, int mask, bool hers)
     {
         var point = OnBlade(man, hit.point - way.direction * 1.5f, hit.point);
-        if (Time.time - man.KickAt > 0.1f)
+        if (Time.time - man.KickAt > 0.1f && !NpcMelee.Sweeps(man))
         {
             man.KickAt = Time.time;
             man.KickOut = false;

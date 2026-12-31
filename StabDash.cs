@@ -31,6 +31,15 @@ internal static class StabDash
     /// <summary>How long the dash takes (seconds) with that charge (0..1).</summary>
     private static float SecondsFor(float charge) => Mathf.Lerp(Seconds, FullSeconds, charge);
 
+    private const float QuickTap = 0.25f, FullCharge = 0.97f; // charge: up to the first it's a quick tap (hers: 7 to 23 %), from the second on a full one
+
+    /// <summary>What this stab does to whoever it hits (the user's numbers, 2026-12-30): StabDamage for a quick tap, up to StabFullDamage.</summary>
+    public static float Damage(PlayerShootScript s)
+    {
+        float charge = Util.Alive(s) ? Mathf.Clamp01(s.swingMultiplier) : 0f;
+        return Mathf.Round(Mathf.Lerp(Plugin.StabDamage.Value, Plugin.StabFullDamage.Value, Mathf.InverseLerp(QuickTap, FullCharge, charge)));
+    }
+
     /// <summary>The Sabre's SwingSpeed for a strike as long as the dash (the game's stab takes 1 / (2 x (1 + charge) x it)).</summary>
     public static float SwingSpeed(PlayerShootScript s)
     {

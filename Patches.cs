@@ -26,12 +26,21 @@ internal static class Patches
     private static meleeWeapon _meleeWeapon;
     private static int _hitLogs;
     private static bool _meleeStopped;      // a perfect block: this melee hit does nothing to her
-    private static meleeWeapon _softened;   // an ordinary one: this weapon does half its damage in this hit
+    private static meleeWeapon _softened;   // an ordinary one: this weapon does only a share of its damage in this hit
     private static float _softenedFrom;     // its own damageMultiplier
     /// <summary>This hit is hers, on an enemy's guard (EnemyGuard): his sword takes it. No blood, no instant kill by the head.</summary>
     internal static bool OnGuard;
     /// <summary>A melee weapon of the game's own kind is hitting something right now.</summary>
     internal static bool InMelee => _meleeDepth > 0;
+    private static Collider _meleeOn;       // ... this
+
+    /// <summary>That something is him (and not, say, a barrel that goes off beside him then).</summary>
+    internal static bool BladeOn(EnemyController ec)
+    {
+        if (_meleeDepth <= 0 || !Util.Alive(_meleeOn)) return false;
+        var hs = _meleeOn.GetComponentInParent<HealthScript>();
+        return Util.Alive(hs) && Util.Alive(hs.enemyC) && hs.enemyC.Pointer == ec.Pointer;
+    }
 
     public static void ResetContexts()
     {
@@ -59,10 +68,12 @@ internal static class Patches
             if (m.Name == nameof(HitBox.dodmg) && m.GetParameters().Length == 7
                 && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(HitBoxPrefix)))) hitBoxes++;
         Plugin.L.LogInfo($"Kill energy hook: {hitBoxes}/1");
-        int heads = 0;
+        int heads = 0, prods = 0;
         foreach (var m in typeof(HitBox).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             if (m.Name == nameof(HitBox.dodmg) && m.GetParameters().Length == 7
                 && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(GuardedHeadPrefix)))) heads++;
+        foreach (var m in typeof(HealthScript).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            if (m.Name == nameof(HealthScript.TakeDelayedDMG) && TryPatch(m, new HarmonyMethod(typeof(Patches), nameof(DelayedPrefix)))) prods++;
         // (First and last: other mods don't take a blow on his guard for one that shakes him.)
         bool shakes = TryPatch(AccessTools.Method(typeof(EnemyController), nameof(EnemyController.tookDamage)),
             new HarmonyMethod(typeof(Patches), nameof(ShakenPrefix)) { priority = Priority.First },
@@ -72,7 +83,10 @@ internal static class Patches
         // (Last: then his pace is what every other mod has made of it.)
         bool walks = TryPatch(AccessTools.Method(typeof(EnemyController), nameof(EnemyController.Update)), null,
             new HarmonyMethod(typeof(Patches), nameof(EnemyUpdated)) { priority = Priority.Last });
-        Plugin.L.LogInfo($"Enemy guard hooks: head {heads}/1, hands {hands}, flinch {shakes}, walk {walks}");
+        // (Last: Enhanced Combat AI also tells that script how far he has to go.)
+        bool holds = TryPatch(AccessTools.Method(typeof(wardencontroller), nameof(wardencontroller.FixedUpdate)),
+            new HarmonyMethod(typeof(Patches), nameof(HoldPrefix)) { priority = Priority.Last }, new HarmonyMethod(typeof(Patches), nameof(HoldPostfix)));
+        Plugin.L.LogInfo($"Enemy guard hooks: head {heads}/1, prod {prods}/1, hands {hands}, flinch {shakes}, walk {walks}, stays {holds}");
         bool bullets = TryPatch(AccessTools.Method(typeof(Shoot), nameof(Shoot.shotData)),
             new HarmonyMethod(typeof(Patches), nameof(ShotPrefix)), new HarmonyMethod(typeof(Patches), nameof(ShotPostfix)));
         // (Last: then the way of the bullet is what every other mod has made of it.)
@@ -288,7 +302,7 @@ internal static class Patches
 
     /// <summary>
     /// Someone else's melee weapon (the game's own kind; no enemy of the game has one so far) hits her: her guard takes half
-    /// of its damage off, a perfect block all of it.
+    /// of its damage off (Block.BladeLets), a perfect block all of it.
     /// </summary>
     private static void MeetGuard(meleeWeapon weapon, Collision collision)
     {
@@ -299,14 +313,14 @@ internal static class Patches
         if (Block.DrawnSabre() is { } hers && hers.Pointer == weapon.Pointer) return;
         var owner = BladeBlock.Wielder(weapon.shootscript);
         if (!Block.MeetBlade(Util.Alive(owner) ? owner.position : weapon.transform.position, out _meleeStopped) || _meleeStopped) return;
-        Soften(weapon);
+        Soften(weapon, Block.BladeLets);
     }
 
-    private static void Soften(meleeWeapon weapon)
+    private static void Soften(meleeWeapon weapon, float lets)
     {
         _softened = weapon;
         _softenedFrom = weapon.damageMultiplier;
-        weapon.damageMultiplier = _softenedFrom * Plugin.BladeBlockLets.Value;
+        weapon.damageMultiplier = _softenedFrom * lets;
     }
 
     /// <summary>
@@ -326,17 +340,30 @@ internal static class Patches
         return Guarded.No;
     }
 
-    /// <summary>HitBox.dodmg: a cut to the head kills at once, but not through a guard.</summary>
-    private static void GuardedHeadPrefix(ref bool ignoreHeadshot)
+    /// <summary>HitBox.dodmg: what a blade does to an NPC (MeleeDamage), and what a bullet to the head does to Iskander (Headshots).</summary>
+    private static void GuardedHeadPrefix(HitBox __instance, ref int DMG, Transform dealer, bool extraDmg, bool NonLethal, ref bool ignoreHeadshot)
     {
         if (OnGuard) ignoreHeadshot = true;
+        try
+        {
+            if (!MeleeDamage.Hit(__instance, ref DMG, dealer, extraDmg, NonLethal, ref ignoreHeadshot))
+                Headshots.Soften(__instance, ref DMG, extraDmg, NonLethal, ref ignoreHeadshot);
+        }
+        catch (Exception e) { Util.Warn("headshots", e); }
     }
 
-    /// <summary>EnemyController.tookDamage: how long a blow shakes Iskander (Stagger).</summary>
-    private static void ShakenPrefix(EnemyController __instance, out Stagger.Was __state)
+    /// <summary>HealthScript.TakeDelayedDMG: the Electric Prod hurts that way, past the hit box (MeleeDamage).</summary>
+    private static void DelayedPrefix(HealthScript __instance, ref bool HeadShot, ref int DMG, Transform dealer, bool nonLethal)
+    {
+        try { MeleeDamage.Delayed(__instance, ref HeadShot, ref DMG, dealer, nonLethal); }
+        catch (Exception e) { Util.Warn("melee-damage", e); }
+    }
+
+    /// <summary>EnemyController.tookDamage: how long a blow of hers shakes him (Stagger).</summary>
+    private static void ShakenPrefix(EnemyController __instance, Transform dealer, out Stagger.Was __state)
     {
         __state = default;
-        try { Stagger.Before(__instance, out __state); }
+        try { Stagger.Before(__instance, dealer, out __state); }
         catch (Exception e) { Util.Warn("stagger", e); }
     }
 
@@ -346,11 +373,28 @@ internal static class Patches
         catch (Exception e) { Util.Warn("stagger", e); }
     }
 
+    /// <summary>The game's own script on Iskander: it doesn't throw him to the middle of the map (NpcMelee.Holds).</summary>
+    private static void HoldPrefix(wardencontroller __instance, out bool __state)
+    {
+        __state = false;
+        try { __state = NpcMelee.Holds(__instance); }
+        catch (Exception e) { Util.Warn("npc-hold", e); }
+    }
+
+    private static void HoldPostfix(wardencontroller __instance, bool __state)
+    {
+        if (!__state) return;
+        try { NpcMelee.HoldEnds(__instance); }
+        catch (Exception e) { Util.Warn("npc-hold", e); }
+    }
+
     /// <summary>The game has moved an enemy on: Iskander walks with his shotgun (NpcWalk).</summary>
     private static void EnemyUpdated(EnemyController __instance)
     {
         try { NpcMelee.AfterGame(__instance); }
         catch (Exception e) { Util.Warn("npc-walk", e); }
+        try { if (Plugin.Enabled.Value) MeleeDamage.After(__instance); }
+        catch (Exception e) { Util.Warn("melee-damage", e); }
     }
 
     /// <summary>Before an enemy's hands are laid on the weapon (IKControl.OnAnimatorIK).</summary>
@@ -360,23 +404,124 @@ internal static class Patches
         catch (Exception e) { Util.Warn("enemy-guard-hands", e); }
     }
 
+    private static meleeWeapon _backstabs;  // a melee weapon, while its hit does no more from behind than from the front
+    private static float _backstabsFrom;    // its own backstabMultiplier
+
+    /// <summary>
+    /// From behind the game multiplies the damage of a stab (and of some weapons' swings) by the weapon's own bonus: 5, the Bayonet's
+    /// is 30. Not here: MeleeDamage says what counts from behind (the user's rule, 2026-12-30). For this one hit.
+    /// </summary>
+    private static void NoBackstab(meleeWeapon weapon)
+    {
+        if (!Plugin.Enabled.Value || _backstabs is not null) return;
+        float own = weapon.backstabMultiplier;
+        if (own == 1f) return;
+        _backstabs = weapon;
+        _backstabsFrom = own;
+        weapon.backstabMultiplier = 1f;
+    }
+
     private static void Unsoften()
     {
+        if (_backstabs is not null)
+        {
+            try { if (Util.Alive(_backstabs)) _backstabs.backstabMultiplier = _backstabsFrom; }
+            catch (Exception e) { Util.Warn("backstab", e); }
+            finally { _backstabs = null; }
+        }
         OnGuard = false;
         if (_softened is null) return;
         try { if (Util.Alive(_softened)) _softened.damageMultiplier = _softenedFrom; }
         finally { _softened = null; }
     }
 
-    private static void MeleePrefix(meleeWeapon __instance, Collision collision)
+    private static bool MeleePrefix(meleeWeapon __instance, Collision collision)
     {
         try
         {
-            if (_meleeDepth++ == 0) MeetGuard(__instance, collision);
+            if (_meleeDepth++ == 0)
+            {
+                BayonetHits(__instance); // (first: a guard takes its part off this)
+                MeetGuard(__instance, collision);
+            }
+            NoBackstab(__instance);
             _meleeWeapon = __instance;
+            _meleeOn = collision?.collider;
             KillEnergy.SwordHits(__instance);
         }
         catch { }
+        return !BayonetStopped(__instance, collision);
+    }
+
+    /// <summary>The Bayonet's stab does BayonetStab, however long she held it. (The game sets the multiplier anew for every swing.)</summary>
+    private static void BayonetHits(meleeWeapon weapon)
+    {
+        if (!Plugin.Enabled.Value || !weapon.isStabbing || weapon.DamageValue <= 0 || !Block.IsBayonet(weapon)) return;
+        weapon.damageMultiplier = (Plugin.BayonetStab.Value + 0.01f) / weapon.DamageValue; // (the game cuts off what's behind the point)
+    }
+
+    private const float BayonetFor = 3f;    // seconds: thrown, it's on its way for a while
+    private const float BayonetNear = 0.6f; // ... the thrust, and the first metres of its way: so long his guard waits for it
+    private static IntPtr _bayonet;         // the Bayonet she has last stabbed with
+    private static float _bayonetAt;        // ... when,
+    private static int _bayonetAttack;      // which attack of hers that was (EnemyGuard),
+    private static Vector3 _bayonetWay;     // and where to
+
+    /// <summary>
+    /// Her blade gets sharp: is it a stab with the Bayonet? The game's right click with it: a thrust, and if that meets nobody she lets go
+    /// of it and it flies on. It counts as a stab (isStabbing) until it hits something. Iskander sees it coming.
+    /// </summary>
+    private static void BayonetStarts(meleeWeapon weapon)
+    {
+        try
+        {
+            if (Block.BayonetInHand() is not { } held || held.Pointer != weapon.Pointer) return;
+            _bayonet = IntPtr.Zero;
+            if (!Plugin.Enabled.Value || !weapon.isStabbing) return;
+            _bayonet = weapon.Pointer;
+            _bayonetAt = Time.time;
+            _bayonetWay = Special.ViewForward(Refs.Movement);
+            EnemyGuard.DashStarts(_bayonetWay, BayonetNear, true, true);
+            _bayonetAttack = EnemyGuard.Latest;
+        }
+        catch (Exception e) { Util.Warn("bayonet-stab", e); }
+    }
+
+    /// <summary>
+    /// It hits: Iskander's guard may stop it (true: the game's own hit is left out). In her hand it bounces off as the Sabre does, and
+    /// she keeps it; on its way his sword knocks it out of the air. If it gets through it stuns him (EnemyGuard.Meets, Stagger).
+    /// </summary>
+    private static bool BayonetStopped(meleeWeapon weapon, Collision collision)
+    {
+        if (_bayonet == IntPtr.Zero) return false;
+        try
+        {
+            if (weapon.Pointer != _bayonet || !weapon.isStabbing || weapon.objectsTouched >= 1 || Time.time - _bayonetAt > BayonetFor) return false;
+            var hit = collision?.collider;
+            var who = Util.Alive(hit) ? hit.GetComponentInParent<HealthScript>() : null;
+            if (!Util.Alive(who) || EnemyGuard.KnifeMeets(who, _bayonetAttack, _bayonetAt, _bayonetWay) != Guarded.Perfect) return false;
+            _bayonet = IntPtr.Zero;
+            weapon.isStabbing = false;
+            if (Block.BayonetInHand() is { } held && held.Pointer == weapon.Pointer)
+            {
+                weapon.NotSharp();
+                Refs.Shooter.isSwinging = false; // (else the game lets go of it at the end of the thrust)
+                Stunned.By(who, "stab with the Bayonet");
+                return true;
+            }
+            weapon.objectsTouched = 10; // (as in NotSharp: it hurts nobody any more)
+            var rb = weapon.attachedRb;
+            if (Util.Alive(rb) && !rb.isKinematic)
+            {
+                var off = Quaternion.AngleAxis(UnityEngine.Random.Range(-60f, 60f), Vector3.up) * -_bayonetWay;
+                rb.velocity = off * 3f + Vector3.up * 2.5f;
+                rb.angularVelocity = new Vector3(UnityEngine.Random.Range(-15f, 15f), UnityEngine.Random.Range(-15f, 15f), UnityEngine.Random.Range(-15f, 15f));
+            }
+            Plugin.L.LogInfo($"{who.gameObject.name} knocks her Bayonet out of the air, {(Refs.Movement.transform.position - who.transform.position).magnitude:F0} m away from her.");
+            return true;
+        }
+        catch (Exception e) { Util.Warn("bayonet-stab", e); }
+        return false;
     }
 
     private static bool FloorPrefix(meleeWeapon __instance, Collision collision)
@@ -442,10 +587,11 @@ internal static class Patches
             {
                 if (Combo.GameStab)
                 {
-                    // The Sabre's stab (1.5.8): the game's own damage (more with the charge, x5 from behind), one target.
+                    // The Sabre's stab (1.5.8): more damage with the charge (StabDash.Damage), one target.
                     _stabbed = __instance;
                     StabDash.BeforeHit(__instance);
-                    if (guard == Guarded.Normal) Soften(__instance);
+                    if (__instance.DamageValue > 0) __instance.damageMultiplier = (StabDash.Damage(Refs.Shooter) + 0.01f) / __instance.DamageValue; // (the game cuts off what's behind the point)
+                    if (guard == Guarded.Normal) Soften(__instance, Plugin.BladeBlockLets.Value);
                     OnGuard = guard == Guarded.Normal;
                     return true;
                 }
@@ -455,17 +601,9 @@ internal static class Patches
             {
                 if (Block.IsKnife(sabre))
                 {
-                    // A knife keeps its own damage (the game's click: x1.5). The stab hits harder, and from behind it
-                    // takes the knife's backstab bonus. The game gives that only to stabs flagged as stabbing (which
-                    // would impale a throwable knife, see above) or to swings of weapons that allow it
-                    // (swingBackCritical), when the target faces within 60 degrees of her own facing; the same here.
-                    if (Combo.KnifeHeavyHit)
-                    {
-                        // x2 for a tap, up to x4 when held the full charge time.
-                        float mult = Plugin.KnifeHeavyMultiplier.Value * (1f + Attack.StabCharge);
-                        if (!__instance.swingBackCritical && FromBehind(collision)) mult *= Math.Max(1f, __instance.backstabMultiplier);
-                        __instance.damageMultiplier = mult;
-                    }
+                    // A knife keeps its own damage (the game's click: x1.5). The stab hits harder: x2 for a tap, up to x4
+                    // when held the full charge time.
+                    if (Combo.KnifeHeavyHit) __instance.damageMultiplier = Plugin.KnifeHeavyMultiplier.Value * (1f + Attack.StabCharge);
                 }
                 else
                 {
@@ -479,7 +617,7 @@ internal static class Patches
                 }
             }
             if (!MultiHit.Before(__instance, collision)) return false;
-            if (guard == Guarded.Normal) Soften(__instance);
+            if (guard == Guarded.Normal) Soften(__instance, Plugin.BladeBlockLets.Value);
             OnGuard = guard == Guarded.Normal;
             return true;
         }
@@ -500,31 +638,11 @@ internal static class Patches
         catch (Exception e) { Util.Warn("swing-sound", e); }
     }
 
-    /// <summary>The one hit faces within 60 degrees of her own facing: she's behind them (the game's backstab test).</summary>
-    private static bool FromBehind(Collision collision)
-    {
-        try
-        {
-            var col = collision?.collider;
-            if (!Util.Alive(col) || !Util.Alive(Refs.Movement)) return false;
-            var ec = col.GetComponentInParent<EnemyController>();
-            Transform target = Util.Alive(ec) ? ec.transform : null;
-            if (target is null)
-            {
-                var hp = col.GetComponentInParent<HealthScript>();
-                if (!Util.Alive(hp)) return false;
-                target = hp.transform;
-            }
-            float d = Mathf.DeltaAngle(target.eulerAngles.y, Refs.Movement.transform.eulerAngles.y);
-            return Math.Abs(d) < 60f;
-        }
-        catch { return false; }
-    }
-
     private static void SharpPostfix(meleeWeapon __instance)
     {
         try { MultiHit.SwingStarts(__instance); }
         catch { }
+        BayonetStarts(__instance);
         try
         {
             // The stab carries her 3 to 8 m forward (StabDash).
@@ -587,8 +705,8 @@ internal static class Patches
         _hitLogs++;
         string who;
         try { who = hp.transform.root.name; } catch { who = "?"; }
-        Plugin.L.LogInfo($"Sabre hit: '{who}' takes {amount} (sabre damage {sabre.DamageValue} x {sabre.damageMultiplier:F2}, " +
-                         $"backstab x{sabre.backstabMultiplier:F1}); health {hp.HP}/{hp.maxHP} before the hit.");
+        Plugin.L.LogInfo($"Sabre hit: '{who}' takes {amount} (sabre damage {sabre.DamageValue} x {sabre.damageMultiplier:F2}); " +
+                         $"health {hp.HP}/{hp.maxHP} before the hit.");
     }
 
     private static bool LimbPrefix(PlayerHealth __instance, ref int __result)

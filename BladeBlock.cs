@@ -6,7 +6,7 @@ namespace MeleeOverhaul;
 
 /// <summary>
 /// Her guard against other people's blades (1.5.8, the user's wish, 2026-12-26): an ordinary block takes half of the
-/// blow's damage off, a perfect one (block pressed just before it lands) all of it.
+/// blow's damage off (the Sword of Stalingrad's 65 percent, Block.BladeLets), a perfect one (block pressed just before it lands) all of it.
 ///
 /// Enemies don't fight with the game's meleeWeapon script. Iskander's Sword of Stalingrad (and the bayonet on the
 /// Topielec's Mosin) is a gun without bullets whose reload animation is the swing: while it lasts, it switches on a trigger
@@ -15,7 +15,7 @@ namespace MeleeOverhaul;
 /// block or not: neither a bullet nor a meleeWeapon, it went straight through her guard.
 ///
 /// So a swing that meets her guard counts as one blow: the game's own hits of that swing are all left out, and an
-/// ordinary block lets one hit of half the blade's damage through, to her torso (which is what that share of her health
+/// ordinary block lets one hit of that share of the blade's damage through, to her torso (which is what that share of her health
 /// is counted by: PlayerHealth.TakeDMG). A swing that finds no guard is the game's own.
 ///
 /// Iskander's slashes are played from NpcMelee now, which deals one blow with each through the same damagearea.
@@ -64,7 +64,7 @@ internal static class BladeBlock
         blade.Met = swing;
         _lastMet = Time.time;
         if (perfect && dealt == true) NpcMelee.Parried();
-        int damage = perfect ? 0 : Math.Max(1, (int)Math.Round(full * Plugin.BladeBlockLets.Value));
+        int damage = perfect ? 0 : Math.Max(1, (int)Math.Round(full * Block.BladeLets));
         int before = Refs.Health.HP;
         if (damage > 0)
         {
@@ -93,6 +93,14 @@ internal static class BladeBlock
         if (first && guard == Guarded.Normal)
             NpcMelee.Through(part, hs, Math.Max(1, (int)Math.Round(area.damage * Plugin.BladeBlockLets.Value)), area.transform, other.bounds.center, true);
         return guard != Guarded.No;
+    }
+
+    /// <summary>What deals the damage is a blade somebody holds (a bayonet, a sword), not a trap.</summary>
+    public static bool Held(Transform dealer)
+    {
+        if (!Util.Alive(dealer)) return false;
+        var area = dealer.GetComponent<damagearea>();
+        return Util.Alive(area) && Util.Alive(Find(area).Gun);
     }
 
     private static Blade Find(damagearea area)

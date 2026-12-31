@@ -464,8 +464,7 @@ internal static class Special
             return;
         }
         if (guard == Guarded.Normal) amount *= Plugin.BladeBlockLets.Value;
-        int damage = Math.Max(1, (int)amount);
-        int before = hs.HP;
+        int damage = Math.Max(1, (int)amount), before = hs.HP;
         var hb = col.GetComponent<HitBox>() ?? col.GetComponentInParent<HitBox>();
         var dealer = Dealer();
         bool sword = Now == Kind.Spin; // the Sword of Stalingrad's kills give energy back
@@ -473,8 +472,7 @@ internal static class Special
         {
             if (sword) KillEnergy.Watch();
             Patches.OnGuard = guard == Guarded.Normal;
-            if (Util.Alive(hb)) hb.dodmg(damage, dealer, false, false, false, true);
-            else hs.TakeDMG(false, damage, dealer, false, false);
+            damage = MeleeDamage.Deal(hb, hs, damage, dealer, null, Now == Kind.Dash ? _from : null); // (the dash goes through people)
         }
         catch (Exception e)
         {

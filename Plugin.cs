@@ -21,7 +21,7 @@ public class Plugin : BasePlugin
 {
     public const string Guid = "community.peripeteia.meleeoverhaul";
     public const string Name = "Melee Overhaul";
-    public const string Version = "1.5.12";
+    public const string Version = "1.5.13";
 
     internal static ManualLogSource L;
     private static System.Action _beforeRender; // kept alive for the before-render hook
@@ -82,7 +82,7 @@ public class Plugin : BasePlugin
     internal static readonly Fixed<float> ComboWindow = new(0.5f); // ComboWindow
     internal static readonly Fixed<bool> ContinuousHits = new(true); // ContinuousHits
     internal static readonly Fixed<float> CutTime = new(0.25f); // CutTime
-    internal static readonly Fixed<float> HitDamage = new(25.0f); // Damage
+    internal static readonly Fixed<float> HitDamage = new(30.0f); // a Sabre slash (30 since 1.5.13, the user's wish; 25 before)
     internal static readonly Fixed<float> EdgeRoll = new(0.0f); // EdgeRoll
     internal static readonly Fixed<bool> ComboEnabled = new(true); // Enabled
     internal static readonly Fixed<float> FirstWindUpTime = new(0.4f); // FirstWindUpTime
@@ -94,6 +94,8 @@ public class Plugin : BasePlugin
     internal static readonly Fixed<float> JumpAttackSpeed = new(18.0f); // JumpAttackSpeed
     internal static readonly Fixed<bool> LogHits = new(false); // LogHits (was on for testing)
     internal static readonly Fixed<bool> RightClickStab = new(false); // RightClickStab
+    internal static readonly Fixed<float> StabDamage = new(50f), StabFullDamage = new(100f); // (1.5.13) the Sabre's stab: a quick tap, and fully charged (the game: 26 to 50)
+    internal static readonly Fixed<float> BayonetStab = new(50f);     // (1.5.13) the Bayonet's stab, tapped or held, in her hand or thrown (the user's wish; the game: 10 to 20)
     internal static readonly Fixed<bool> SabreStab = new(true);       // (1.5.8) the Sabre's own stab on right click, without a pistol in the left hand
     internal static readonly Fixed<float> SlashHeight = new(0.0f); // SlashHeight
     internal static readonly Fixed<float> SlashReach = new(0.0f); // SlashReach
@@ -117,6 +119,7 @@ public class Plugin : BasePlugin
     internal static readonly Fixed<float> BlockAngle = new(70f);              // degrees from the view that are blocked
     internal static readonly Fixed<bool> BlockMelee = new(true);              // enemy melee hits from the front too
     internal static readonly Fixed<float> BladeBlockLets = new(0.5f);         // the share of such a hit an ordinary block lets through (a perfect one: nothing)
+    internal static readonly Fixed<float> BladeBlockLetsStalingrad = new(0.35f); // ... with the Sword of Stalingrad in her hands, which has no perfect block (the user's number, 2026-12-31; not Iskander's)
     internal static readonly Fixed<float> EnemyBlockChance = new(0.7f);       // Iskander blocks so many of the attacks he can block (EnemyGuard; not in his own strokes: 4 of 10 of all)
     internal static readonly Fixed<float> EnemyShotChance = new(0.9f);        // ... and that he makes up his mind to stop her bullets (for 0.7 s each time)
     internal static readonly Fixed<float> EnemyPerfectChance = new(0.2f);     // ... and of the same, so many perfectly
@@ -167,7 +170,7 @@ public class Plugin : BasePlugin
     // whirled). Fixed (2026-11-29): briefly Mod Configurator settings, now the user's tuned values, hidden again.
     internal static readonly Fixed<float> HookQuickRange = new(5f);     // QuickThrowRange: metres (briefly 2, then 4)
     internal static readonly Fixed<float> HookQuickSpeed = new(18f);    // QuickThrowSpeed: metres a second (briefly 10)
-    internal static readonly Fixed<float> HookHitDamage = new(75f);     // a Hook slash (the sabre's is HitDamage, 25)
+    internal static readonly Fixed<float> HookHitDamage = new(75f);     // a Hook slash (the sabre's is HitDamage, 30)
     internal static readonly Fixed<float> HookQuickDamage = new(50f);   // QuickThrowDamage (was 20)
     internal static readonly Fixed<float> HookChargeTime = new(1.2f);   // FullChargeTime: seconds of whirling
     internal static readonly Fixed<float> HookFullRange = new(15f);     // FullChargeRange: metres (was 12)

@@ -15,7 +15,7 @@ namespace MeleeOverhaul;
 /// where it was before saving, when he dies and when the mod is off. When he dies he leaves one behind, as the one of the story.
 ///
 /// He's open while he does it: no guard, no slash, and he only walks (NpcWalk). So he only does it when she can't shoot him for it (no
-/// loaded gun in her hands, or she isn't looking) and her guard is down, from a few metres away on. He follows her with it a little late: running aside or a
+/// loaded gun in her hands, or she isn't looking; but for the guessing game, NpcGuess) and her guard is down, from a few metres away on. He follows her with it a little late: running aside or a
 /// roll gets her out of most of it, and her blade stops pellets like any bullets. If she gets close to him, he puts it away.
 /// When he fires is a question of what she does (NpcAim). Afterwards it always goes back to his hip, with what is left in it; two
 /// shells are in it, and when it's empty he reloads it as soon as she's out of his sight for a while (NpcReload).
@@ -52,6 +52,9 @@ internal static partial class NpcMelee
         public readonly List<Collider> Hard = new(); // its colliders, off while he wears it (nobody picks it off him, nothing hits it)
         public bool Worn, InHand;
 
+        public bool Fake;                        // he only pretends to draw it (NpcFeint)
+        public float FakeOut, FakeHold, NextTempt = -10f; // ... and has it so far out then, aimed for so many seconds; he doesn't tempt her with it before then
+        public bool Real;                        // he means it, before her loaded gun (NpcGuess)
         public bool Going, Hurry, Due;           // he's about to shoot; he breaks it off; the shot goes off in this frame, once he's posed
         public float Off, Out;                   // his hand: on the hilt 0 .. 1 at the gun; the gun: at his hip 0 .. 1 aimed
         public float Steady, Lost;               // seconds it has been aimed; that he hasn't seen her meanwhile
@@ -109,8 +112,8 @@ internal static partial class NpcMelee
 
     /// <summary>He's busy with it: from letting go of the hilt until his hand is back there.</summary>
     private static bool Shooting(Man m) => m.Shot is { Worn: true } s && (s.Going || s.Off > 0f);
-    /// <summary>... and not just putting it away as fast as he can (then his guard may come up already).</summary>
-    private static bool HasGun(Man m) => Shooting(m) && !m.Shot.Hurry;
+    /// <summary>... and not just putting it away as fast as he can, nor pretending to draw it (then his guard may come up).</summary>
+    private static bool HasGun(Man m) => Shooting(m) && !m.Shot.Hurry && !FakesShot(m);
 
     // ------------------------------------------------------------------ where it is
 
@@ -251,6 +254,33 @@ internal static partial class NpcMelee
         else if (_shotLogs++ < 40) Plugin.L.LogInfo($"{m.Ec.gameObject.name}: the item '{name}' wasn't found, so he won't leave his shotgun behind.");
     }
 
+    private const float NearlyThere = 0.001f;
+    private static int _heldLogs;
+
+    /// <summary>
+    /// wardencontroller.FixedUpdate, before the game's own. The end of that script frees an Iskander who's stuck: whoever has a shotgun
+    /// to leave behind (Leaves) and exactly 0 m left to go is put at his place times the script's teleportvalue, and sent after her. The
+    /// story's Iskander has 1 there, so he stays where he is. The one of the Cheat Menu has 0: he was thrown to the middle of the map,
+    /// every time a stun took his way from him (found 2026-12-31), and the script broke off
+    /// with an error because he has no place to be sent to. So for him it never sees that he has nothing left to go.
+    /// </summary>
+    /// <returns>true: HoldEnds afterwards</returns>
+    public static bool Holds(wardencontroller script)
+    {
+        if (!Util.Alive(script) || script.teleportvalue >= 0.5f) return false;
+        var ec = script.ec;
+        if (!Util.Alive(ec) || ec.distanceToDestination != 0f || !Util.Alive(script.shotgunplayer)) return false;
+        ec.distanceToDestination = NearlyThere;
+        if (script.angery && _heldLogs++ < 5) Plugin.L.LogInfo($"{ec.gameObject.name}: the game's script would have put him in the middle of the map now ({ec.status}); he stays where he is.");
+        return true;
+    }
+
+    public static void HoldEnds(wardencontroller script)
+    {
+        var ec = Util.Alive(script) ? script.ec : null;
+        if (Util.Alive(ec) && ec.distanceToDestination == NearlyThere) ec.distanceToDestination = 0f;
+    }
+
     // ------------------------------------------------------------------ whom he has it for
 
     private const float HadFor = 10f;            // seconds that he remembers her by himself
@@ -306,7 +336,16 @@ internal static partial class NpcMelee
         }
         bool load = Empty(s);
         if (!(load ? WantsLoad(m, s) : WantsShot(m, s))) return;
+        Draws(m, s, load, !load && Pretends(m));
+    }
+
+    /// <summary>His hand goes to it: to shoot, to reload it, or as a feint.</summary>
+    private static void Draws(Man m, Shotgun s, bool load, bool fake)
+    {
         if (!m.On) Take(m);
+        s.Fake = fake;
+        s.Real = false;
+        s.FakeHold = 0f;
         s.Going = true;
         s.Hurry = s.Due = s.Lurks = false;
         s.Off = s.Out = s.Steady = s.Lost = 0f;
@@ -317,7 +356,13 @@ internal static partial class NpcMelee
         m.Left = 0;
         m.Back = m.Quick = false;
         PlansShot(m, s, false);
-        EnemyGuard.Strikes(m);
+        if (fake)
+        {
+            s.FakeOut = UnityEngine.Random.Range(DrawsTo, DrawsToMost);
+            s.Next = Math.Max(s.Next, Time.time + UnityEngine.Random.Range(ShotSoon, ShotSoonMost));
+            BeginsFeint(m);
+        }
+        else EnemyGuard.Strikes(m);
         if (load)
         {
             Halt(m);
@@ -327,7 +372,12 @@ internal static partial class NpcMelee
         var agent = m.Ec.agent;
         s.Pace = Util.Alive(agent) ? agent.velocity.magnitude : 0f;
         Walks(m, s);
-        if (_shotLogs++ < ShotLogs)
+        if (fake)
+        {
+            if (_feintLogs++ < FeintLogs)
+                Plugin.L.LogInfo($"{m.Ec.gameObject.name} feints with his shotgun, {FarFrom(m):F1} m away{(Threatened(m) ? ", before her loaded gun" : "")}.");
+        }
+        else if (_shotLogs++ < ShotLogs)
             Plugin.L.LogInfo($"{m.Ec.gameObject.name} draws his shotgun, {FarFrom(m):F1} m away, for {(s.Left == 1 ? "one shot" : "two shots")}" +
                              $"{(!ForHer(m) ? "" : s.AtOnce ? ", the first at once" : $"; waits up to {s.HoldFor:F1} s to see what she does")}.");
     }
@@ -414,6 +464,15 @@ internal static partial class NpcMelee
         bool waits = her && s.Going && (s.Lurks || (s.Load >= 0f && Asked(m, s)));
         s.Covered = waits && Blocked(m, m.Ec.transform.position + Vector3.up * (0.45f * Size(m)), ShotTarget(m));
         if (s.Going && BreaksOff(m, s, her) is { } off) PutAway(m, s, off, true);
+        if (FakesShot(m))
+        {
+            if (EnemyGuard.SheLoads(m)) s.Fake = false; // (now he can: he goes through with it)
+            else if (s.Off >= 1f && s.Out >= s.FakeOut && s.Steady >= s.FakeHold)
+            {
+                PutAway(m, s, "it was a feint", true);
+                AfterFeint(m);
+            }
+        }
         float now = Time.time, speed = Speed(m, NpcMoves.Shotgun) * (s.Hurry ? Hurries : 1f);
         if (Util.Alive(target)) Follow(m, s, dt, waits);
         if (s.Load >= 0f && s.Off >= 1f)
@@ -428,7 +487,8 @@ internal static partial class NpcMelee
             else
             {
                 s.Steady += dt;
-                if (s.Left <= 0) // back to his hip with it, empty or not (NpcReload); with a gun in her hands he needs his guard now
+                if (s.Fake) { } // (he only shows it)
+                else if (s.Left <= 0) // back to his hip with it, empty or not (NpcReload); with a gun in her hands he needs his guard now
                 {
                     bool armed = her && s.ArmedAt >= 0f;
                     if (s.Steady >= (armed ? ShotStayLess : ShotStay)) (s.Going, s.Hurry) = (false, armed);
@@ -455,7 +515,8 @@ internal static partial class NpcMelee
         else s.Off = Math.Max(0f, s.Off - dt * speed / HiltTime);
         if (s.Off > 0f) return;
         s.Hurry = false;
-        s.Next = now + UnityEngine.Random.Range(ShotAgain, ShotAgainMost) * (s.Fired > 0 ? 1f : 0.4f);
+        if (!s.Fake) s.Next = now + UnityEngine.Random.Range(ShotAgain, ShotAgainMost) * (s.Fired > 0 ? 1f : 0.4f);
+        s.Fake = s.Real = false;
         s.NextLoad = now + (s.Broken ? LoadRetry : LoadAgain);
         s.Broken = false;
         m.Wait = Math.Max(m.Wait, 0.15f);
@@ -512,7 +573,7 @@ internal static partial class NpcMelee
         if (!her) return null;
         if (load) return s.Load < PocketAt && Hidden(m, s) <= 0f && now - s.OutAt >= OutFor ? "she has come out" : null;
         if (s.Out < 1f && s.GuardAt >= 0f && now - s.GuardAt >= GuardFor) return "she keeps her guard up"; // (aimed already: Judge)
-        return s.Fired == 0 && s.Out < DrawnSoFar && s.ArmedAt >= 0f && now - s.ArmedAt >= SeesArmed ? "she has a gun out" : null;
+        return !s.Fake && !s.Real && s.Fired == 0 && s.Out < DrawnSoFar && s.ArmedAt >= 0f && now - s.ArmedAt >= SeesArmed ? "she has a gun out" : null;
     }
 
     /// <summary>Back to his hip with it. <paramref name="hurry"/>: as fast as he can, and his guard may come up already.</summary>
@@ -566,7 +627,8 @@ internal static partial class NpcMelee
         if (!Util.Alive(gun.owner)) gun.owner = Util.Alive(m.Sword.owner) ? m.Sword.owner : m.Ec.transform;
         var layers = s.Script.ignorelayers; // (what it hits: the level and her)
         if (!her) layers.m_Mask |= 1 << BodyLayer;
-        if (her) gun.DMG = m.Who.PelletDamage;
+        // (the same for the whole shell however many pellets it has: with Enhanced Combat AI 1.65.0 they are nine, not ten)
+        if (her) gun.DMG = Mathf.Max(1, Mathf.RoundToInt(m.Who.PelletDamage * 10f / Mathf.Max(1, gun.ShotNumber)));
         try
         {
             gun.Fire(s.At, layers, 1);

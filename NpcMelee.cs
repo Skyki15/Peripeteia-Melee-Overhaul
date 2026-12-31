@@ -103,12 +103,35 @@ internal static partial class NpcMelee
         public float Late;         // seconds that this slash still stands still before it cuts
         public bool Quick;         // it's one to use a miss of hers
 
+        // the feints (NpcFeint)
+        public bool Fakes;         // this slash or stab is one: he breaks it off
+        public float FakeTo;       // ... so far into the wind-up (0..1)
+        public float FakedAt = -10f, BiteTill = -10f; // when the last one began; it's over, and until then she can still fall for it
+        public bool Evades, Taps;  // she has dodged it; she has put her guard up for it
+        public float CalmAt = -10f; // when he took the last one back, and raised his guard without need
+        public int FakeRow;        // feints since his last real attack
+        public float NextFake = -10f; // he doesn't tempt her to shoot before then
+
+        // the guessing game (NpcGuess)
+        public bool Real;          // he means this slash or stab, and can't take it back
+        public float RoundAt = -10f; // when the last one began (-10: it's settled)
+        public bool RoundFake;     // ... and it was a feint
+        public float PunishAt = -10f; // she has shot into it: then he strikes back
+        public bool Hasty;         // she has dodged or put her guard up before it came
+        public float Shoots = 0.5f; // how likely she falls for one, as he sees it (0..1)
+        public int OpenHp;         // his health when she caught him; 0: that's over
+
         // the leap (NpcLeap)
         public Leap Leap;
         public float FarAt = -1f, NextLeap; // since when she is far enough away; not before
         public float AwaySince = -1f;       // since when she hasn't looked his way (-1: she does)
         public int LookFrame = -1;
         public float NoRoomTill = -10f; // there was no room for one a moment ago
+
+        // his answer to a blow of hers that he has thrown back (NpcBack)
+        public bool Thrust;                 // it's the thrust
+        public float BackAt = -10f;         // when that was (-10: it's settled)
+        public float Flees = 0.5f;          // how likely she gets away from him then, as he sees it (0..1)
 
         // the stab (NpcStab)
         public float NextStab = -10f;       // not before
@@ -246,18 +269,19 @@ internal static partial class NpcMelee
 
     /// <summary>He could put his guard up now: not running or shooting, nor so far into a slash that he can't take it back.</summary>
     public static bool Free(Man m) =>
-        m.Whole && m.Leap is null && !Throwing(m) && !HasGun(m) && (m.On ? m.Act != Act.Cut && m.T >= 0f && (m.Act != Act.Wind || m.T < 0.5f) : m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Rest);
+        m.Whole && m.Leap is null && !Throwing(m) && !HasGun(m) && (m.On ? m.Act != Act.Cut && m.T >= 0f && (m.Act != Act.Wind || (m.T < 0.5f && !m.Real) || m.Fakes) : m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Rest);
 
     /// <summary>
     /// He's busy with something else, so he can't get his guard up: too far into a slash or a stab, after one, in his leap, with a grenade
     /// or his shotgun in his hand, stunned, or he hasn't noticed her. Then her special attacks get through as well (the user's
     /// rule, 2026-12-30: they work on him whenever he isn't blocking). Before, a stab right after a slash of his that had missed her
-    /// was blocked by a guard that couldn't have been there. At a run he can.
+    /// was blocked by a guard that couldn't have been there. At a run he can. And in a feint (NpcFeint): he only looks busy. One he means in the
+    /// guessing game (NpcGuess) he can't take back from its beginning on.
     /// </summary>
     public static bool Exposed(Man m)
     {
         if (m.Leap is not null || Throwing(m) || HasGun(m) || Shaken(m) || Time.time < m.StunTill || !InFight(m)) return true;
-        if (m.On) return m.Act == Act.Cut || m.T < 0f || (m.Act == Act.Wind && (m.T >= 0.5f || m.Quick));
+        if (m.On) return m.Act == Act.Cut || m.T < 0f || (m.Act == Act.Wind && !m.Fakes && (m.T >= 0.5f || m.Quick || m.Real));
         return m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot;
     }
 
@@ -265,7 +289,7 @@ internal static partial class NpcMelee
     public static bool FreeForShots(Man m, bool breaksOff = false)
     {
         if (!m.Whole || m.Leap is not null || Throwing(m) || HasGun(m) || Recovers(m)) return false;
-        if (m.On) return m.Act is Act.Stance or Act.Guard || (breaksOff && m.Act == Act.Wind && m.T < 0.5f);
+        if (m.On) return m.Act is Act.Stance or Act.Guard || FakesBlade(m) || (breaksOff && m.Act == Act.Wind && m.T < 0.5f && !m.Real);
         int now = m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash;
         return now == Rest || (now != GameShot && m.Anim.GetBool("RUN"));
     }
@@ -282,7 +306,10 @@ internal static partial class NpcMelee
         if (!Plugin.Enabled.Value || !Men.TryGetValue(enemy, out var m) || !m.Whole || m.Failed || !Holds(m)) return 0;
         if (Leaping(m) || Stabbing(m) || (Recovers(m) && m.Move == NpcMoves.Stab)) return 5;
         if (Shooting(m)) return 6;
-        return m.Act is Act.Wind or Act.Cut || Recovers(m) ? 3 : m.Act == Act.Guard ? 4 : (m.Wait > 0f && !Duel.HasChance(m)) || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) ? 2 : 1;
+        bool plays = Plays(m);
+        if (FakesBlade(m)) return plays ? 3 : Threatened(m) ? 4 : 1; // (no blow: after one he'd be led out of her reach. In the guessing game his feet mustn't tell her which it is.)
+        if (plays && m.Act == Act.Guard && m.ForShots) return 1; // (he goes in behind it)
+        return m.Act is Act.Wind or Act.Cut || Recovers(m) ? 3 : m.Act == Act.Guard ? 4 : ((m.Wait > 0f || (EnemyGuard.HoldsBack(m) && !plays)) && !Duel.HasChance(m)) || Duel.AtHerGuard(m) ? 2 : 1;
     }
 
     /// <summary>For other mods (Api.EnemySees, which says what the numbers mean).</summary>
@@ -303,6 +330,7 @@ internal static partial class NpcMelee
     /// <summary>For the log: what he's doing with the sword.</summary>
     public static string Doing(Man m)
     {
+        if (Faking(m)) return $"feinting {(FakesShot(m) ? "with his shotgun" : m.Move == NpcMoves.Stab ? "the stab" : $"slash {m.Move + 1}")} at {(FakesShot(m) ? m.Shot.Out : m.T):F2}";
         if (Leaping(m)) return m.Act == Act.Cut ? $"the slam at {m.T:F2}" : $"leaping ({m.Act} at {m.T:F2})";
         if (Stabbing(m)) return $"the stab, {(m.Act == Act.Wind ? "drawing back" : "lunging")} at {m.T:F2}";
         if (Recovers(m)) return $"open after his {(m.Move == NpcMoves.Stab ? "stab" : "slash has missed")}, {-m.T * BackTime:F2} s more";
@@ -341,8 +369,10 @@ internal static partial class NpcMelee
                     if (Throwing(m) || EnemyGuard.HoldsBack(m)) m.Anim.SetBool("SHOTGUN", false); // (his script asks for it all the time)
                     SeesHerHeal(m);
                     LeapTick(m, Time.deltaTime);
+                    BackTick(m);
                     StabTick(m, Time.deltaTime);
                     ShotTick(m);
+                    FeintTick(m);
                 }
                 catch (Exception e) { Util.Warn("npc-leap", e); }
                 continue;
@@ -485,7 +515,7 @@ internal static partial class NpcMelee
             FaceStab(m);
             return;
         }
-        if (HasGun(m))
+        if (HasGun(m) || FakesShot(m))
         {
             FaceShot(m);
             return;
@@ -519,23 +549,32 @@ internal static partial class NpcMelee
             case Act.Guard:
             {
                 var guard = ShapeOf(m.Who, moves[NpcMoves.Guard], 0, 0f);
-                m.T = Math.Min(1f, m.T + dt / Math.Max(RaiseTime, Over(m, guard) / 1500f));
+                m.T = Math.Min(1f, m.T + dt / Math.Max(Calm(m) ? RaiseCalm : RaiseTime, Over(m, guard) / 1500f));
                 if (Time.time < m.Until) return Blend(m.From, guard, Ease(m.T));
                 Enter(m, Act.Stance);
                 m.Wait = m.Back || (m.ForShots && EnemyGuard.SheLoads(m)) ? 0f : UnityEngine.Random.Range(0.15f, 0.5f);
+                bool answers = m.Back;
                 m.Back = false;
                 m.Left = 0;
+                if (answers && ThrustsBack(m)) return m.Now;
                 break;
             }
             case Act.Wind when m.Move == NpcMoves.Stab: return DrawBack(m, dt);
             case Act.Cut when m.Move == NpcMoves.Stab: return Thrust(m, dt);
             case Act.Wind:
             {
-                float time = (m.Left == m.Row && !m.Quick ? WindFirst : WindNext) / Speed(m);
+                float time = (m.Quick ? WindNext : m.RoundAt > 0f ? WindGuess : m.Left == m.Row ? WindFirst : WindNext) / Speed(m);
                 m.T = Math.Min(1f, m.T + dt / time);
                 AimAt(m);
                 StepIn(m, dt);
                 var wind = Blend(m.From, ShapeOf(m.Who, moves[m.Move], 0, m.Aim * 0.5f), Ease(m.T));
+                if (m.Fakes && EnemyGuard.SheLoads(m)) m.Fakes = false; // (now he can strike: he goes through with it)
+                if (m.Fakes && (m.T >= m.FakeTo || Duel.HasChance(m)))
+                {
+                    m.Now = wind;
+                    Relents(m);
+                    return wind;
+                }
                 if (m.T < 1f) return wind;
                 if (m.Late > 0f) // (Duel: it stands still, so that her parry comes too early)
                 {
@@ -561,10 +600,13 @@ internal static partial class NpcMelee
                     return m.Now;
                 }
                 m.Left--; // (a perfect parry of hers stops neither the slash nor the row: the user's rule, nobody is stunned by one)
-                if (m.Left > 0 && Distance(m) < ChainReach && Ahead(m, StartAngle + 20f) && !EnemyGuard.HoldsBack(m))
+                bool back = m.Quick && m.Real; // (her wrong guess: he gets both of them in)
+                if (m.Left > 0 && Distance(m) < ChainReach && Ahead(m, StartAngle + 20f) && (back || !(EnemyGuard.HoldsBack(m) || Plays(m))))
                 {
                     m.Move = m.Move == NpcMoves.Slash1 ? NpcMoves.Slash2 : NpcMoves.Slash1;
                     Enter(m, Act.Wind);
+                    if (back) m.Real = true;
+                    else if (!m.Quick && Pretends(m, FakeInRow)) Feigns(m);
                 }
                 else
                 {
@@ -584,9 +626,22 @@ internal static partial class NpcMelee
         m.Wait = Duel.HasChance(m) ? 0f : m.Wait - dt;
         var now = Blend(m.From, stance, Ease(m.T));
         if (Recovers(m) || m.Wait > 0f || m.W < 1f || Throwing(m) || Shooting(m) || m.Arm.Off > 0f || Distance(m) > (Duel.HasChance(m) ? Duel.ChanceReach : StartReach) || !Ahead(m, StartAngle)
-            || Time.time < m.StunTill || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) || Duel.InHerRow(m)) return now;
-        EnemyGuard.Strikes(m);
+            || Time.time < m.StunTill || ((EnemyGuard.HoldsBack(m) || Plays(m)) && !Duel.HasChance(m)) || Duel.AtHerGuard(m) || Duel.InHerRow(m)) return now;
         m.Now = now;
+        if (Plays(m)) // (else Guesses begins them)
+        {
+            StrikesBack(m, "she has swung past him");
+            return now;
+        }
+        if (Pretends(m))
+        {
+            m.Row = m.Left = 1;
+            m.Move = NpcMoves.Slash1;
+            Enter(m, Act.Wind);
+            Feigns(m);
+            return now;
+        }
+        EnemyGuard.Strikes(m);
         float luck = UnityEngine.Random.value;
         m.Late = Duel.Begins(m, out m.Quick);
         m.Row = m.Left = luck < 0.25f ? 1 : luck < 0.75f || m.Late > 0f ? 2 : 3;
@@ -600,6 +655,7 @@ internal static partial class NpcMelee
     private static void CutStarts(Man m)
     {
         m.CutAt = Time.time;
+        if (Plays(m) && m.Move != NpcMoves.Slam) m.Real = true; // (also one from before she had her gun ready; in his leap and its blow he stays open)
         m.Struck = m.Parried = m.Dodged = false;
         m.Others.Clear();
         if (Whom(m.Ec.currentTarget) is { } hs) EnemyGuard.BlockedBy(hs, m.Ec.Pointer, m.CutAt, m.Ec.transform.position, false, out _);
@@ -627,6 +683,8 @@ internal static partial class NpcMelee
         m.Act = act;
         m.From = m.Now;
         m.T = 0f;
+        m.Fakes = false; // (Feigns says so afterwards)
+        if (act != Act.Cut) m.Real = false; // (and Means)
     }
 
     /// <summary>How far down he strikes: from his shoulder to the middle of her (she may crouch).</summary>
@@ -795,11 +853,7 @@ internal static partial class NpcMelee
     internal static void Through(HitBox part, HealthScript hs, int damage, Transform by, Vector3 at, bool guarded)
     {
         Patches.OnGuard = guarded;
-        try
-        {
-            if (Util.Alive(part)) part.dodmg(damage, by, false, false, at, false, true);
-            else hs.TakeDMG(false, damage, by, false, false);
-        }
+        try { MeleeDamage.Deal(part, hs, damage, by, at); }
         finally { Patches.OnGuard = false; }
     }
 
@@ -898,17 +952,6 @@ internal static partial class NpcMelee
         return null;
     }
 
-    /// <summary>
-    /// He has thrown her blow back with a perfect block (Stunned): the guard shows it a moment, then he strikes if she's near
-    /// enough. That slash arrives about 0.75 s after her blow, while she still can't block (Plugin.StunTime): she has to get
-    /// out of its way.
-    /// </summary>
-    public static void StrikeBack(Man m)
-    {
-        m.Back = true;
-        m.Until = Math.Min(m.Until, Time.time + BackAfter);
-    }
-
     /// <summary>She has met this slash with a perfect parry: a jolt goes through his sword, and he fights on.</summary>
     public static void Parried()
     {
@@ -931,6 +974,7 @@ internal static partial class NpcMelee
     {
         m.On = true;
         m.W = 0f;
+        m.Real = false;
         m.Act = Act.Stance;
         m.T = 1f;
         m.Wait = UnityEngine.Random.Range(0f, 0.35f);
@@ -989,6 +1033,7 @@ internal static partial class NpcMelee
         EndLeap(m);
         m.On = m.Shown = false;
         m.W = 0f;
+        m.Real = m.Fakes = false;
         m.Act = Act.Stance;
         m.Until = m.ThrowAt = -10f;
         m.Arm = default;

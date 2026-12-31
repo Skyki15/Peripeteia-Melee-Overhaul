@@ -10,9 +10,10 @@ namespace MeleeOverhaul;
 ///   meanwhile), and if she still holds it he comes with a late slash: he winds up, stops for LateBy, and only then cuts, so a
 ///   parry at the usual moment comes too early. After a perfect parry of hers he may do that too. It's always late by the
 ///   same time, so she can learn it.
-/// - Her swing is over and hasn't touched him: he strikes at once.
-/// - He has thrown her blow back, so she can't block for a moment (Stunned): that slash is always a quick one, never a late one
-///   (the user's wish, 2026-12-30), and a perfect parry of hers before that is forgotten.
+/// - Her swing is over and hasn't touched him: he strikes at once, even if she could still shoot (EnemyGuard.HoldsBack; until
+///   2026-12-30 that kept him behind his guard, a metre in front of her gun).
+/// - He has thrown her blow back, so she can't block for a moment (Stunned): he answers with a slash, always a quick one, never a late
+///   one (the user's wish, 2026-12-30), or with his thrust (NpcBack), and a perfect parry of hers before that is forgotten.
 /// - Cut after cut: he blocks more and more of them, and the fourth he throws back (a perfect block), until she leaves off for a
 ///   moment or parries him. He doesn't begin to strike into such a row, but as soon as it's over.
 /// - She charges the Sabre's stab in front of him: he gets his guard ready. (That he always blocks it, and parries the
@@ -81,7 +82,7 @@ internal static class Duel
             else if (now - man.OverAt >= SeesMiss)
             {
                 man.Judges = false;
-                if ((man.Act is NpcMelee.Act.Stance or NpcMelee.Act.Guard) && far <= ChanceFar && !Block.Blocking && !NpcMelee.Shaken(man) && UnityEngine.Random.value >= Slips)
+                if ((man.Act is NpcMelee.Act.Stance or NpcMelee.Act.Guard || NpcMelee.Faking(man)) && far <= ChanceFar && !Block.Blocking && !NpcMelee.Shaken(man) && UnityEngine.Random.value >= Slips)
                 {
                     man.ChanceTill = now + ChanceFor;
                     man.Until = Math.Min(man.Until, now);
@@ -104,14 +105,14 @@ internal static class Duel
         }
     }
 
-    /// <summary>Her guard is up and he has seen it: he doesn't begin to strike now.</summary>
+    /// <summary>Her guard is up and he has seen it: he doesn't begin to strike now. (But he plays on: with a gun in the other hand she may hold it for ever.)</summary>
     public static bool AtHerGuard(NpcMelee.Man man) =>
-        man.GuardAt >= 0f && man.GuardSeen && Time.time >= man.GuardAt + SeesGuard && Time.time < man.LateAt && !HasChance(man);
+        man.GuardAt >= 0f && man.GuardSeen && Time.time >= man.GuardAt + SeesGuard && Time.time < man.LateAt && !HasChance(man) && !NpcMelee.Plays(man);
 
     /// <summary>She's in the middle of a row of cuts: he doesn't begin to strike into it, that would only open him to the next one.</summary>
     public static bool InHerRow(NpcMelee.Man man) => man.Cuts >= 2 && Time.time - man.CutsAt < RowGap && !HasChance(man);
 
-    /// <summary>She has just swung past him.</summary>
+    /// <summary>She has just swung past him, or fallen for a feint of his.</summary>
     public static bool HasChance(NpcMelee.Man man) => Time.time < man.ChanceTill;
 
     /// <summary>He begins a row of slashes: how long the first one stands still before it cuts, and whether it's one that has to be quick.</summary>

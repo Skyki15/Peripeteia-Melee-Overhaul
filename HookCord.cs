@@ -612,10 +612,9 @@ internal static class HookCord
             try
             {
                 // The hit, on the limb it caught (its blood, armour and limb damage there), as hard as the throw was
-                // charged. No headshot bonus, so the damage is what the charge says. Not fire, so it lands at once.
+                // charged (twice that from behind, unseen: MeleeDamage). Not fire, so it lands at once.
                 Patches.OnGuard = guard == Guarded.Normal;
-                if (Util.Alive(hb)) hb.dodmg(damage, dealer, false, false, false, true);
-                else hs.TakeDMG(false, damage, dealer, false, false);
+                damage = MeleeDamage.Deal(hb, hs, damage, dealer);
             }
             catch (Exception e) { Util.Warn("hook-damage", e); }
             finally { Patches.OnGuard = false; }

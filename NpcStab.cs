@@ -27,7 +27,7 @@ internal static partial class NpcMelee
     private const float StabAngle = 40f, StabTurn = 45f; // degrees she may be to the side of him: when he begins, and when he lunges
     // Seconds: into the stance, all of the drawing back (hers 0.28 when she only taps it, 1 charged), the lunge (hers 0.2 to 0.28; the longer
     // the farther), its end held.
-    private const float StabStance = 0.2f, StabCharge = 0.5f, StabThrust = 0.2f, StabThrustFar = 0.3f, StabHold = 0.6f;
+    private const float StabStance = 0.2f, StabCharge = 0.5f, StabThrust = 0.2f, StabThrustFar = 0.3f, StabHold = 0.4f;
     private const float StabMeets = 0.11f; // into the lunge its point gets to her
     private const float StabAgain = 5f, StabAgainMost = 9f; // seconds from one to the next
     // The drawing back goes on a little all the time, as hers does while she charges it.
@@ -36,7 +36,7 @@ internal static partial class NpcMelee
     private static int _stabLogs;
 
     /// <summary>
-    /// After the lunge: he stands there with the sword stretched out for StabHold, open to her (the user, 2026-12-30: 0.6 s, was 0.25), and
+    /// After the lunge: he stands there with the sword stretched out for StabHold, open to her (the user, 2026-12-31: 0.4 s, was 0.6), and
     /// so he does for MissHold at the end of a slash that has missed her. He neither walks nor turns, blocks nothing, bullets neither,
     /// and doesn't strike even if she misses him.
     /// </summary>
@@ -66,6 +66,18 @@ internal static partial class NpcMelee
             return;
         }
         if (!WantsStab(m)) return;
+        DrawsBack(m);
+        if (Pretends(m))
+        {
+            Feigns(m);
+            return;
+        }
+        EnemyGuard.Strikes(m);
+        if (_stabLogs++ < 30) Plugin.L.LogInfo($"{m.Ec.gameObject.name} draws back for a stab, {Distance(m):F1} m away.");
+    }
+
+    private static void DrawsBack(Man m)
+    {
         if (!m.On) Take(m);
         m.Left = 0;
         m.Late = 0f;
@@ -75,8 +87,6 @@ internal static partial class NpcMelee
         m.StabPace = Vector3.zero;
         Enter(m, Act.Wind);
         Halt(m);
-        EnemyGuard.Strikes(m);
-        if (_stabLogs++ < 30) Plugin.L.LogInfo($"{m.Ec.gameObject.name} draws back for a stab, {Distance(m):F1} m away.");
     }
 
     private static bool WantsStab(Man m)
@@ -86,7 +96,7 @@ internal static partial class NpcMelee
             || (EditMove >= 0 && ReferenceEquals(m, EditMan)) || !InFight(m)) return false;
         float far = Distance(m);
         if (far < StabFrom || far > StabMost || !Ahead(m, StabAngle) || Shaken(m) || (FightsHer(m) && Refs.Health.dead)
-            || EnemyGuard.HoldsBack(m) || Duel.AtHerGuard(m) || Duel.InHerRow(m)
+            || EnemyGuard.HoldsBack(m) || Plays(m) || Duel.AtHerGuard(m) || Duel.InHerRow(m)
             || m.Anim.GetCurrentAnimatorStateInfo(0).shortNameHash == GameShot) return false;
         if (Open(m)) return true;
         m.NextStab = Time.time + 0.25f;
@@ -173,6 +183,13 @@ internal static partial class NpcMelee
         m.T = Math.Min(1f, m.T + dt / time);
         AimAt(m);
         var now = DrawnBack(m, m.From, m.T * time, m.Aim * 0.5f);
+        if (m.Fakes && EnemyGuard.SheLoads(m)) m.Fakes = false; // (now he can: he goes through with it)
+        if (m.Fakes && !Shaken(m) && Util.Alive(m.Ec.currentTarget) && (m.T >= m.FakeTo || Duel.HasChance(m)))
+        {
+            m.Now = now;
+            Relents(m);
+            return now;
+        }
         if (m.T < 1f && !Shaken(m) && Util.Alive(m.Ec.currentTarget)) return now;
         m.Now = now;
         if (m.T < 1f || !Util.Alive(m.Ec.currentTarget) || !Goes(m))

@@ -471,6 +471,19 @@ internal static class Block
         return Matches(CachedName(melee), Plugin.KnifeWeapons.Value);
     }
 
+    /// <summary>The Bayonet, the game's own knife (the item; a gun's built-in one, the SKS's, has none).</summary>
+    public static bool IsBayonet(meleeWeapon melee) =>
+        Util.Alive(melee) && Util.Alive(melee.GetComponent<ItemInfo>()) && Matches(CachedName(melee), "bayonet");
+
+    /// <summary>The Bayonet, if that's what she has in her hand.</summary>
+    public static meleeWeapon BayonetInHand()
+    {
+        var s = Refs.Shooter;
+        var gun = Util.Alive(s) ? s.AttachedGun : null; // (to the game a melee weapon is a gun as well)
+        var melee = Util.Alive(gun) ? gun.melee : null;
+        return IsBayonet(melee) ? melee : null;
+    }
+
     /// <summary>A knife is in her hands.</summary>
     public static bool KnifeDrawn => IsKnife(DrawnSabre());
 
@@ -485,6 +498,9 @@ internal static class Block
 
     /// <summary>A drawn two-handed sword ([General] TwoHandedWeapons) is in her hands.</summary>
     public static bool TwoHandedDrawn => IsSlashOnly(DrawnSabre());
+
+    /// <summary>The share of a blade's damage her ordinary block lets through with what she holds.</summary>
+    public static float BladeLets => (TwoHandedDrawn ? Plugin.BladeBlockLetsStalingrad : Plugin.BladeBlockLets).Value;
 
     private static readonly Dictionary<IntPtr, bool> KatanaCache = new();
 
@@ -688,8 +704,8 @@ internal static class Block
 
     /// <summary>
     /// (1.5.8, the user's wish, 2026-12-26) A blade swung by someone at <paramref name="from"/> meets her guard: true if it's
-    /// up and he is in front of her. Pressed just before, it's a <paramref name="perfect"/> block, with the parry's swing (the
-    /// Sword of Stalingrad has none: only the brighter clang). Asked once for each blow. It costs no energy, as ever.
+    /// up and he is in front of her. Pressed just before, it's a <paramref name="perfect"/> block, with the parry's swing (never
+    /// with the Sword of Stalingrad: it has no perfect block at all, the user's rule, 2026-12-31). Asked once for each blow. It costs no energy, as ever.
     /// <paramref name="parries"/> false: a blow that can't be parried, the perfect block is a usual one.
     /// </summary>
     public static bool MeetBlade(Vector3 from, out bool perfect, bool parries = true)
@@ -704,13 +720,12 @@ internal static class Block
         toHim.Normalize();
         if (Vector3.Angle(toHim, view.forward) > Plugin.BlockAngle.Value) return false;
 
-        perfect = parries && InParryWindow(_now);
-        bool swing = perfect && !TwoHandedDrawn;
+        perfect = parries && !TwoHandedDrawn && InParryWindow(_now);
         var point = view.position + toHim * 0.55f - view.up * 0.05f;
         if (BladeContact(toHim, out var onBlade)) point = onBlade;
-        try { Feedback(toHim, point, perfect, swing, false); }
+        try { Feedback(toHim, point, perfect, perfect, false); }
         catch (Exception e) { Util.Warn("feedback", e); }
-        if (swing) Parry.Swing(_now);
+        if (perfect) Parry.Swing(_now);
         return true;
     }
 
